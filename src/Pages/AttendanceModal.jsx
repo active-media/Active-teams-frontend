@@ -2868,7 +2868,8 @@ const AttendanceModal = ({
       return;
     }
 
-    const eventId = getAttendanceEventId(event);
+    const eventId = event.event_id
+    console.log(person)
     if (!eventId) {
       toast.error("Unable to associate this person: event ID is missing.");
       return;
@@ -2935,14 +2936,15 @@ const AttendanceModal = ({
       }
       const personDetails = await personResponse.json();
       const resolvedPersonId = personDetails?._id || personId;
-
+      console.log("PERSON",person)
       const personWithLeaders = {
         id: resolvedPersonId,
-        person_id: resolvedPersonId,
+        person_id: person.person_id,
         full_name: person.fullName,
         email: person.email,
-        leader12: person.leader12 || "",
-        leader144: person.leader144 || "",
+        leader_at_1: person.leader1,
+        leader_at_12: person.leader12 || "",
+        leader_at_144: person.leader144 || "",
         phone: person.phone || "",
         ...(isTicketedEvent && {
           priceName: "",
