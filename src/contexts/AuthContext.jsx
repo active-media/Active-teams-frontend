@@ -465,19 +465,29 @@ const login = async (email, password) => {
   const requestPasswordReset = async (email) => {
     try {
       const res = await fetch(`${BACKEND_URL}/forgot-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email })
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
       });
 
+      const data = await res.json().catch(() => ({}));
+
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || err.message || 'Failed to request password reset');
+        throw new Error(
+          data.detail ||
+          data.message ||
+          "We could not send the password reset email. Please try again later."
+        );
       }
 
-      const data = await res.json();
       return data;
     } catch (error) {
+      if (error instanceof TypeError) {
+        throw new Error(
+          "Could not reach the server. Please check your connection and try again."
+        );
+      }
+
       console.error('Password reset request error:', error);
       throw error;
     }

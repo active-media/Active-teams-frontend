@@ -89,7 +89,10 @@ const ForgotPassword = ({ mode }) => {
       setMessage("If your email exists, a reset link has been sent.");
       setEmail("");
     } catch (err) {
-      setError(err.message || "Something went wrong.");
+      setError(
+        err.message ||
+        "We could not send the password reset email. Please try again later."
+      );
     } finally {
       setLoading(false);
     }

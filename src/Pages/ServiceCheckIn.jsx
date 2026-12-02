@@ -1687,17 +1687,17 @@ const sortedFilteredAttendees = useMemo(() => {
 
       {/* Stats Cards */}
       <Grid container spacing={cardSpacing} mb={cardSpacing}>
-        <Grid item xs={4}>
+        <Grid size={4}>
           <StatsCard title="Present" count={presentCount} icon={<GroupIcon />} color="primary"
             onClick={() => { if (currentEventId) { setModalOpen(true); setModalSearch(""); setModalPage(0); } }}
             disabled={!currentEventId} />
         </Grid>
-        <Grid item xs={4}>
+        <Grid size={4}>
           <StatsCard title="New People" count={newPeopleCount} icon={<PersonAddAltIcon />} color="success"
             onClick={() => { if (currentEventId) { setNewPeopleModalOpen(true); setNewPeopleSearch(""); setNewPeoplePage(0); } }}
             disabled={!currentEventId} />
         </Grid>
-        <Grid item xs={4}>
+        <Grid size={4}>
           <StatsCard title="Consolidated" count={consolidationCount} icon={<MergeIcon />} color="secondary"
             onClick={() => { if (currentEventId) { setConsolidatedModalOpen(true); setConsolidatedSearch(""); setConsolidatedPage(0); } }}
             disabled={!currentEventId} />
@@ -1707,7 +1707,7 @@ const sortedFilteredAttendees = useMemo(() => {
       {/* Controls Row */}
       <Box mb={cardSpacing}>
         <Grid container spacing={1} mb={1} alignItems="center">
-          <Grid item xs={12} sm={6} md={5}>
+          <Grid size={{ xs: 12, sm: 6, md: 5 }}>
             <Select size="small" value={currentEventId} onChange={e => setCurrentEventId(e.target.value)}
               displayEmpty fullWidth sx={{ boxShadow: 1, fontSize: isSm ? "0.8rem" : "0.9rem" }}>
               <MenuItem value="">
@@ -1728,7 +1728,7 @@ const sortedFilteredAttendees = useMemo(() => {
               )}
             </Select>
           </Grid>
-          <Grid item xs={12} sm={6} md={4}>
+          <Grid size={{ xs: 12, sm: 6, md: 4 }}>
             {activeTab === 0
               ? <TextField size="small" placeholder="Search attendees…" value={search}
                 onChange={e => { setSearch(e.target.value); setPage(0); }} fullWidth sx={{ boxShadow: 1 }} />
@@ -1737,7 +1737,7 @@ const sortedFilteredAttendees = useMemo(() => {
             }
           </Grid>
           {!isMd && (
-            <Grid item md={3}>
+            <Grid size={{ md: 3 }}>
               <Stack direction="row" spacing={1} justifyContent="flex-end" alignItems="center">
                 <ActionButtons
                   currentEventId={currentEventId} isDarkMode={isDarkMode} isSm={isSm}
@@ -1785,7 +1785,7 @@ const sortedFilteredAttendees = useMemo(() => {
               loading={isLoadingPeople} pagination
               paginationModel={{ page, pageSize: rowsPerPage }}
               onPaginationModelChange={model => { setPage(model.page); setRowsPerPage(model.pageSize); }}
-              rowCount={filteredAttendees.length} pageSizeOptions={[25, 50, 100]}
+              pageSizeOptions={[25, 50, 100]}
               slots={{ toolbar: GridToolbar }}
               slotProps={{ toolbar: { showQuickFilter: !isSm, quickFilterProps: { debounceMs: 500 } } }}
               disableRowSelectionOnClick
