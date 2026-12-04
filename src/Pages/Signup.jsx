@@ -19,7 +19,7 @@ import { UserContext } from "../contexts/UserContext";
 import { AuthContext, supabase } from "../contexts/AuthContext";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
-import { v4 as uuidv4 } from "uuid";
+
 import PasswordField, {
   PasswordRequirements,
   isPasswordValid,
@@ -432,35 +432,6 @@ const Signup = ({ onSignup, mode }) => {
         return;
       }
 
-      const newId = uuidv4();
-      const profileRow = {
-        _id: newId,
-        name: form.name,
-        surname: form.surname,
-        date_of_birth: form.date_of_birth,
-        home_address: form.home_address,
-        invited_by: form.invited_by || null,
-        phone_number: form.phone_number,
-        email: form.email,
-        gender: form.gender,
-        password: null,
-        confirm_password: null,
-        Organization: form.organization,
-        role: "user",
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-
-      const { error: dbError } = await supabase
-        .from("Users")
-        .insert([profileRow]);
-
-      if (dbError) {
-        toast.error(dbError.message || "Failed to save profile.", toastOptions);
-        setLoading(false);
-        return;
-      }
-
       try {
         await login(form.email, form.password);
       } catch {
@@ -489,19 +460,7 @@ const Signup = ({ onSignup, mode }) => {
       if (onSignup) onSignup(form);
 
       toast.success("You've been signed up!", toastOptions);
-
-      setWelcomeName(form.name || form.email);
-      setShowWelcome(true);
-
-      setTimeout(() => {
-        setForm(initialForm);
-        setShowWelcome(false);
-        setSelectedAddress(null);
-        setSelectedInvitedBy(null);
-        setAddressOptions([]);
-        setOrgUsers([]);
-        navigate("/");
-      }, 2000);
+      navigate("/", { replace: true });
     } catch (err) {
       console.error("Signup error:", err);
       toast.error("Network or server error occurred.", toastOptions);
