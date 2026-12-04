@@ -14,11 +14,11 @@ import {
   ListItemIcon,
   ListItemText,
 } from "@mui/material";
+import { HeadcountCard, SurplusDeficitCard, getEffectiveHeadcount } from "../Pages/HeadcountCards";
 import {
   Box,
   Typography,
   Paper,
-  Grid,
   TextField,
   Button,
   Table,
@@ -71,13 +71,11 @@ import DeleteConfirmationModal from "../components/DeleteConfirmationModal";
 import EventHistoryModal from "../components/EventHistoryModal";
 import { AuthContext } from "../contexts/AuthContext";
 import * as XLSX from "xlsx";
-import { DeleteForever as DeleteForeverIcon } from "@mui/icons-material";
+import DeleteForeverIcon from "@mui/icons-material/DeleteForever";
 import { useTaskUpdate } from "../contexts/TaskUpdateContext";
 import {
   getTokens,
-  inputSx as sharedInputSx,
   outlinedBtnSx as sharedOutlinedBtnSx,
-  primaryBtnSx as sharedPrimaryBtnSx,
 } from "../theme/checkinTokens";
 import {
   getEntryId,
@@ -90,7 +88,6 @@ import {
   saDateKey,
   saTodayKey,
 } from "../utils/serviceCheckinToggle";
-import { at } from "lodash";
 
 const isTodayService = (event) => {
   if (!event || !event.rawDate && !event.date) return false;
@@ -241,6 +238,18 @@ const getCacheTimestamp = () => {
   return window.globalCacheTimestamp;
 };
 
+// Local YYYY-MM-DD for today, used to fetch only today's events at startup.
+const todayKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+// Fresh rows replace older copies with the same session_id; everything else is kept.
+const mergeEvents = (prev, fresh) => {
+  const ids = new Set(fresh.map((e) => e.session_id));
+  return [...fresh, ...prev.filter((e) => !ids.has(e.session_id))];
+};
+
 function ServiceCheckIn() {
   const { authFetch, user } = useContext(AuthContext);
   const { notifyTaskUpdate } = useTaskUpdate();
@@ -268,6 +277,8 @@ function ServiceCheckIn() {
   const [consolidationOpen, setConsolidationOpen] = useState(false);
   const [sortModel, setSortModel] = useState([]);
   const [realTimeData, setRealTimeData] = useState(null);
+  const [presentCount, setPresentCount] = useState(0);
+  const [newPeopleCount, setNewPeopleCount] = useState(0);
   const [, setHasDataLoaded] = useState(attendees.length > 0);
   const [isLoadingPeople, setIsLoadingPeople] = useState(
     attendees.length === 0,
@@ -290,6 +301,10 @@ function ServiceCheckIn() {
   const [activeTab, setActiveTab] = useState(0);
   const [isDeleting, setIsDeleting] = useState(false);
   const [checkInLoading, setCheckInLoading] = useState(new Set());
+  // Always points at the latest checkInLoading so the polling interval can read
+  // it without the effect having to re-subscribe on every check-in click.
+  const checkInLoadingRef = useRef(checkInLoading);
+  checkInLoadingRef.current = checkInLoading;
   const [deleteConfirmation, setDeleteConfirmation] = useState({
     open: false,
     personId: null,
@@ -322,48 +337,7 @@ function ServiceCheckIn() {
   const line = isDarkMode ? "#2a2a38" : "#e3e1ec";
   const fieldBg = isDarkMode ? "#1d1d29" : "#f8f7fb";
   const cardBg = isDarkMode ? "#16161f" : "#ffffff";
-  const pageBg = isDarkMode ? "#0d0d14" : "#f3f2f7";
   const modalTokens = getTokens(isDarkMode);
-  const serviceDialogTableSx = {
-    "& .MuiTableCell-root": {
-      py: 1.1,
-      fontFamily: BODY,
-      fontSize: "0.8rem",
-      color: modalTokens.ink,
-      borderColor: modalTokens.line,
-    },
-    "& .MuiTableHead .MuiTableCell-root": {
-      bgcolor: modalTokens.fieldBg,
-      color: modalTokens.mute,
-      fontSize: "0.72rem",
-      fontWeight: 700,
-      whiteSpace: "nowrap",
-    },
-    "& .MuiTableBody .MuiTypography-root": {
-      fontFamily: BODY,
-    },
-  };
-  const serviceDialogPaginationSx = {
-    color: modalTokens.mute,
-    fontFamily: BODY,
-    "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": {
-      color: modalTokens.mute,
-      fontFamily: BODY,
-    },
-    "& .MuiTablePagination-select": { fontFamily: BODY },
-    "& .MuiSvgIcon-root": { color: modalTokens.mute },
-  };
-  const inputSx = {
-    "& .MuiOutlinedInput-root": {
-      bgcolor: cardBg,
-      borderRadius: "12px",
-      fontFamily: BODY,
-      height: 44,
-      "& fieldset": { borderColor: line, borderWidth: 1.5 },
-      "&:hover fieldset": { borderColor: accent },
-      "&.Mui-focused fieldset": { borderColor: accent, borderWidth: 1.5 },
-    },
-  };
   const outlinedBtnSx = {
     height: 44,
     borderRadius: "12px",
@@ -402,6 +376,40 @@ function ServiceCheckIn() {
     attendees.forEach((a) => map.set(a._id, a));
     return map;
   }, [attendees]);
+
+  // Declared up here because several callbacks below list it as a dependency.
+  const getEventId = useCallback(
+    (sessionId) => events.find((e) => e.session_id === sessionId)?.event_id,
+    [events],
+  );
+
+  const getFilteredEvents = useCallback((eventsList = events) => {
+  
+    return eventsList.filter(event => {
+      const typeName = (event.eventType || "").toLowerCase();
+      if (["cells", "all cells", "cell"].includes(typeName)) return false;
+      if (event.isGlobal !== true && event.isGlobal !== "true") return false;
+      const status = event.status?.toLowerCase() || "";
+      if (["complete", "closed", "cancelled", "did_not_meet"].includes(status)) return false;
+      return isTodayService(event);
+    });
+  }, [events]);
+
+  const menuEvents = useMemo(() => {
+    const filtered = getFilteredEvents();
+    
+    const list = [...filtered];
+
+    // Only preserve currentSessionId in the dropdown if it's actually a valid today event.
+    // Don't re-add stale/closed events from previous weeks.
+    if (currentSessionId && !list.some(ev => ev.session_id === currentSessionId)) {
+      const cur = events.find(ev => ev.session_id === currentSessionId);
+      if (cur && getFilteredEvents([cur]).length > 0) {
+        list.unshift(cur);
+      }
+    }
+    return list;
+  }, [events, currentSessionId, getFilteredEvents]);
 
   const fetchRealTimeEventData = useCallback(async (sessionId) => {
     if (!sessionId) return null;
@@ -442,7 +450,7 @@ function ServiceCheckIn() {
           payload.consolidation_count ?? consolidationsArr.length,
       };
     } catch { return null; }
-  }, [authFetch, events]);
+  }, [authFetch, events, menuEvents]);
 
   // Captures made by this browser session. A non-recurring service stores its
   // attendees in the event's root array while consolidations live in the
@@ -655,7 +663,6 @@ function ServiceCheckIn() {
 
   const filterValidEvents = useCallback((all) =>
     all.filter(event => {
-      console.log("Event obj:", event)
       if (!event || event.status === "error") return false;
       const typeName = (event.eventType || "").toLowerCase();
       if (["cells", "all cells", "cell", "training"].includes(typeName)) return false;
@@ -676,12 +683,12 @@ function ServiceCheckIn() {
   const SERVICE_EVENTS_PAGE_SIZE = 500;
   const MAX_SERVICE_EVENT_PAGES = 12; // 6,000 rows; a stop against a bad has_more.
 
-  const fetchAllServiceEvents = useCallback(async () => {
+  const fetchAllServiceEvents = useCallback(async (startDate = "2024-10-10") => {
     const collected = [];
     for (let page = 1; page <= MAX_SERVICE_EVENT_PAGES; page += 1) {
       const res = await authFetch(
         `${BASE_URL}/events/eventsdata?limit=${SERVICE_EVENTS_PAGE_SIZE}` +
-        `&page=${page}&start_date=2024-10-10&is_global=true`,
+        `&page=${page}&start_date=${startDate}&is_global=true`,
       );
       if (!res.ok) {
         // A later page failing should not throw away the pages that worked.
@@ -714,11 +721,10 @@ function ServiceCheckIn() {
           setHasDataLoaded(true);
           setIsLoadingPeople(false);
 
-          const evRows = await fetchAllServiceEvents();
+          const evRows = await fetchAllServiceEvents(todayKey());
           {
             const transformed = transformEvents(evRows, normalisedPeople);
             const valid = filterValidEvents(transformed);
-            console.log("Transformed Events: 2",valid);
             setEvents(valid);
             setIsLoadingEvents(false);
             setIsLoadingHistory(false);
@@ -740,7 +746,7 @@ function ServiceCheckIn() {
         } else {
           setIsLoadingPeople(true);
           const [evRows, peopleRes] = await Promise.all([
-            fetchAllServiceEvents(),
+            fetchAllServiceEvents(todayKey()),
             authFetch(`${BASE_URL}/cache/people`),
           ]);
 
@@ -791,13 +797,34 @@ function ServiceCheckIn() {
 
   const fetchEvents = useCallback(async () => {
     try {
-      const rows = await fetchAllServiceEvents();
+      const rows = await fetchAllServiceEvents(todayKey());
       const transformed = transformEvents(rows, attendees);
-      const valid = filterValidEvents(transformed);
-      setEvents(valid);
+      const fresh = filterValidEvents(transformed);
+      setEvents((prev) => mergeEvents(prev, fresh));
     } catch { toast.error("Failed to fetch events. Please try again."); }
     finally { setIsLoadingEvents(false); setIsLoadingHistory(false); }
   }, [fetchAllServiceEvents, attendees, transformEvents, filterValidEvents]);
+
+  // The full history is only needed on the Event history tab, so load it the
+  // first time that tab is opened instead of on every page load.
+  const historyLoaded = useRef(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  useEffect(() => {
+    if (activeTab !== 1 || historyLoaded.current) return;
+    historyLoaded.current = true;
+    setHistoryLoading(true);
+    (async () => {
+      try {
+        const rows = await fetchAllServiceEvents();
+        const fresh = filterValidEvents(transformEvents(rows, attendees));
+        setEvents((prev) => mergeEvents(prev, fresh));
+      } catch {
+        toast.error("Failed to load event history.");
+      } finally {
+        setHistoryLoading(false);
+      }
+    })();
+  }, [activeTab, fetchAllServiceEvents, filterValidEvents, transformEvents, attendees]);
 
   useEffect(() => {
     if (!search.trim()) setSortModel([]);
@@ -818,25 +845,15 @@ function ServiceCheckIn() {
       });
     };
     window.addEventListener("attendanceUpdated", handleAttendanceUpdated);
-    const evInterval = setInterval(() => {if (checkInLoading.size === 0) fetchEvents();}, 30_000);
+    const evInterval = setInterval(() => {
+      if (checkInLoadingRef.current.size === 0) fetchEvents();
+    }, 30_000);
     return () => {
       isMounted = false;
       window.removeEventListener("attendanceUpdated", handleAttendanceUpdated);
       clearInterval(evInterval);
     };
   }, [currentSessionId, fetchRealTimeEventData, fetchEvents, commitRealTimeData]);
-
-  const getFilteredEvents = useCallback((eventsList = events) => {
-  
-    return eventsList.filter(event => {
-      const typeName = (event.eventType || "").toLowerCase();
-      if (["cells", "all cells", "cell"].includes(typeName)) return false;
-      if (event.isGlobal !== true && event.isGlobal !== "true") return false;
-      const status = event.status?.toLowerCase() || "";
-      if (["complete", "closed", "cancelled", "did_not_meet"].includes(status)) return false;
-      return isTodayService(event);
-    });
-  }, [events]);
 
   const getFilteredClosedEvents = useCallback(() => {
     const closed = events.filter((event) => {
@@ -858,22 +875,6 @@ function ServiceCheckIn() {
         e.closed_by?.toLowerCase().includes(q),
     );
   }, [events, eventSearch]);
-
-  const menuEvents = useMemo(() => {
-    const filtered = getFilteredEvents();
-    
-    const list = [...filtered];
-
-    // Only preserve currentSessionId in the dropdown if it's actually a valid today event.
-    // Don't re-add stale/closed events from previous weeks.
-    if (currentSessionId && !list.some(ev => ev.session_id === currentSessionId)) {
-      const cur = events.find(ev => ev.session_id === currentSessionId);
-      if (cur && getFilteredEvents([cur]).length > 0) {
-        list.unshift(cur);
-      }
-    }
-    return list;
-  }, [events, currentSessionId, getFilteredEvents]);
 
   // delete window.globalPeopleCache;
   // delete window.globalCacheTimestamp;
@@ -899,7 +900,7 @@ function ServiceCheckIn() {
     return attendees.map((a) => {
      return {
       ...a,
-      present: [ ...presentIds ].includes(a.person_id),
+      present: presentIds.has(a.person_id),
       isNew: isNewInSet(a, mergedNewSet),
       id: a._id || a.email || `temp-${a.email}`,
     }
@@ -969,10 +970,6 @@ function ServiceCheckIn() {
     return result;
   }, [filteredAttendees, sortModel, search]);
 
-  // const presentCount = realTimeData?.present_count ;
-  const [presentCount, setPresentCount] = useState(realTimeData?.present_count ||0);
-  const [newPeopleCount, setNewPeopleCount] = useState(realTimeData?.new_people_count || 0);  
-  console.log('real',realTimeData)
   const consolidationCount = realTimeData?.consolidation_count ?? realTimeData?.consolidations?.length ?? 0;
   const attendanceCount =
     realTimeData?.present_count ??
@@ -1174,7 +1171,7 @@ function ServiceCheckIn() {
       }
     } catch { toast.error("Failed to remove. Please try again."); }
     finally { setIsDeleting(false); }
-  }, [currentSessionId, authFetch, fetchRealTimeEventData, notifyTaskUpdate, commitRealTimeData]);
+  }, [currentSessionId, authFetch, getEventId, fetchRealTimeEventData, notifyTaskUpdate, commitRealTimeData]);
 
   const handleContextMenu = useCallback((event, person, type) => {
     event.preventDefault();
@@ -1221,10 +1218,7 @@ function ServiceCheckIn() {
 
     const removeFromPresent = (prevState) => {
       if (!prevState) return prevState;
-      const filtered = (prevState.present_attendees || []).filter(a => {
-        const aId = getEntryId(a);
-        return a.person_id !== gridId
-      });
+      const filtered = (prevState.present_attendees || []).filter(a => a.person_id !== gridId);
       // setPresentCount((prev) => Math.max(0, prev - 1));
       return { ...prevState, present_attendees: filtered, present_count: filtered.length };
     };
@@ -1339,48 +1333,11 @@ function ServiceCheckIn() {
       presentIds,
       realTimeData,
       authFetch,
+      getEventId,
       fetchRealTimeEventData,
       commitRealTimeData,
     ],
   );
-
-  const setPersonNewFlag = useCallback(async (person) => {
-    if (!currentSessionId) { toast.error("Please select an event first"); return; }
-    const personId = person?.person_id 
-    const entryKey = personId || String(person?.email || "").toLowerCase().trim();
-    if (!entryKey) { toast.error("Missing person details"); return; }
-    const fullName = `${person?.name || ""} ${person?.surname || ""}`.trim() || "This person";
-    const currentlyNew = isNewInSet(person, mergedNewSet);
-    const personData = {
-      person_id: personId,
-      id: personId, name: person?.name,
-      fullName: fullName === " " ? "" : fullName,
-      email: person?.email || "",
-      phone: person?.number || person?.phone || "",
-      number: person?.number || person?.phone || "",
-      invitedBy:person?.invitedBy,
-      gender: person?.gender,
-      leader12: person?.leader12 || "",
-    };
-
-    if (currentlyNew) {
-      setSessionNew(prev => { const m = new Map(prev); m.delete(entryKey); return m; });
-      if (personId) {
-        authFetch(`${BASE_URL}/service-checkin/remove`, {
-          method: "DELETE",
-          body: JSON.stringify({event_id: getEventId(currentSessionId), session_id: cleanEventId(currentSessionId), person_id: personId, type: "new_people" }),
-        }).catch(() => { });
-      }
-      toast.info(`${fullName} no longer marked as new`);
-    } else {
-      setSessionNew(prev => { const m = new Map(prev); m.set(entryKey, { ...personData, _id: personId }); return m; });
-      authFetch(`${BASE_URL}/service-checkin/checkin`, {
-        method: "POST",
-        body: JSON.stringify({session_id: cleanEventId(currentSessionId), event_id: events.find((e)=>e.session_id === currentSessionId)?.event_id, person_data: personData, type: "new_person" }),
-      }).catch(() => { });
-      toast.success(`${fullName} marked as new this service`);
-    }
-  }, [currentSessionId, mergedNewSet, authFetch]);
 
   const normalizeLeaderValue = useCallback((value) => {
     if (value == null) return "";
@@ -1589,7 +1546,7 @@ function ServiceCheckIn() {
       if (insertedId) {
         authFetch(`${BASE_URL}/service-checkin/checkin`, {
           method: "POST",
-          body: JSON.stringify({event_id:events.find((e)=>e.session_id === currentSessionId)?.event_id, session_id: cleanEventId(currentSessionId), type: "new_person", person_data: {
+          body: JSON.stringify({event_id: getEventId(currentSessionId), session_id: cleanEventId(currentSessionId), type: "new_person", person_data: {
             person_id:newPersonData.person_id,
             id: insertedId, name: newPersonForGrid.name, fullName: fullName,
             email: newPersonForGrid.email || "", phone: newPersonForGrid.number || "",
@@ -1616,7 +1573,7 @@ function ServiceCheckIn() {
         console.error("Failed to create new person task:", taskErr);
       }
     } catch (error) { toast.error(error.message || "Failed to save person"); }
-  }, [currentSessionId, editingPerson, formData, authFetch, fetchRealTimeEventData, createNewPersonTaskForLeader, getHighestAvailableLeader, resolveLeaderEmail, commitRealTimeData]);
+  }, [currentSessionId, editingPerson, formData, authFetch, getEventId, fetchRealTimeEventData, createNewPersonTaskForLeader, getHighestAvailableLeader, resolveLeaderEmail, commitRealTimeData]);
 
   const handleFinishConsolidation = useCallback(async (task) => {
     if (!currentSessionId) return;
@@ -1657,9 +1614,9 @@ function ServiceCheckIn() {
     if (!currentSessionId) { toast.error("Please select an event first"); return; }
     const currentEvent = events.find(e => e.session_id === currentSessionId);
     if (!currentEvent) { toast.error("Selected event not found"); return; }
-    setHeadcountValue(String(attendanceCount));
+    setHeadcountValue(String(getEffectiveHeadcount(realTimeData?.headcount, presentCount)));
     setSaveSummaryOpen(true);
-  }, [currentSessionId, events, attendanceCount]);
+  }, [currentSessionId, events, realTimeData?.headcount, presentCount]);
 
   const handleConfirmSaveAndCloseEvent = useCallback(async () => {
     if (!currentSessionId) { toast.error("Please select an event first"); return; }
@@ -1768,7 +1725,7 @@ function ServiceCheckIn() {
     } finally {
       setIsClosingEvent(false);
     }
-  }, [currentSessionId, events, headcountValue, authFetch, fetchEvents, attendees, realTimeData?.attendanceData, realTimeData?.consolidation_count, realTimeData?.consolidations, realTimeData?.newPeople, realTimeData?.new_people, realTimeData?.new_people_count, realTimeData?.present_attendees, realTimeData?.present_count, attendanceCount, user?.email]);
+  }, [currentSessionId, events, headcountValue, authFetch, getEventId, fetchEvents, attendees, realTimeData?.attendanceData, realTimeData?.consolidation_count, realTimeData?.consolidations, realTimeData?.newPeople, realTimeData?.new_people, realTimeData?.new_people_count, realTimeData?.present_attendees, realTimeData?.present_count, attendanceCount, user?.email]);
 
   // session_id of the event currently being reopened. Drives the per-row
   // Reopen loader in EventHistory; null when no reopen is in flight.
@@ -1930,13 +1887,9 @@ function ServiceCheckIn() {
     setEditingPerson(null); setFormData(emptyForm); setOpenDialog(true);
   }, [currentSessionId]);
 
-  const getEventId = (sessionId) => {
-    return events.find(e => e.session_id === sessionId)?.event_id;
-  }
-
   const handleViewEventDetails = useCallback((event, data) => { setEventHistoryModal({ open: true, event, type: "attendance", data: data || [] }); }, []);
-  const handleViewNewPeople = useCallback((event, data) => { setEventHistoryModal({ open: true, event, type: "newPeople", data: data || [] });handleViewEventStats(event,"newPeople") }, [] );
-  const handleViewConsolidated = useCallback((event, data) => { setEventHistoryModal({ open: true, event, type: "consolidated", data: data || [] });handleViewEventStats(event,"consolidated") }, []);
+
+  // Declared before handleViewNewPeople / handleViewConsolidated, which call it.
   const handleViewEventStats = useCallback(async (row,type="attendance") => {
     const sessionId = row?.session_id
     if (!sessionId) {
@@ -1971,6 +1924,16 @@ function ServiceCheckIn() {
       setEventHistoryModal({ open: false, event: null, type: null, data: [], isLoading: false });
     }
   }, [authFetch]);
+
+  const handleViewNewPeople = useCallback((event, data) => {
+    setEventHistoryModal({ open: true, event, type: "newPeople", data: data || [] });
+    handleViewEventStats(event, "newPeople");
+  }, [handleViewEventStats]);
+
+  const handleViewConsolidated = useCallback((event, data) => {
+    setEventHistoryModal({ open: true, event, type: "consolidated", data: data || [] });
+    handleViewEventStats(event, "consolidated");
+  }, [handleViewEventStats]);
 
 const mainColumns = useMemo(() => {
   const textSx = { fontSize: isSm ? "0.72rem" : "0.85rem", color: ink, fontFamily: BODY };
@@ -2113,7 +2076,9 @@ const mainColumns = useMemo(() => {
       p={containerPadding}
       sx={{
         width: "100%",
-        maxWidth:{ xs: 350, sm: 100, md: 1200 },
+        maxWidth: 1200,
+        minWidth: 0,
+        boxSizing: "border-box",
         mx: "auto",
         mt: { xs: 1, sm: 2, md: 3 },
         minHeight: "100vh",
@@ -2157,14 +2122,13 @@ const mainColumns = useMemo(() => {
           <Typography color="text.secondary" sx={{ mb: 2 }}>
             Confirm the service statistics before saving and closing.
           </Typography>
-          <Grid container spacing={1.5} sx={{ mb: 2 }}>
+          <Box sx={{ display: "grid", gap: 1.5, mb: 2, gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" } }}>
             {[
               { label: "Attendance", value: attendanceCount },
               { label: "Consolidation", value: consolidationCount },
               { label: "New people", value: newPeopleTotal },
             ].map((stat) => (
-              <Grid item xs={12} sm={4} key={stat.label}>
-                <Paper variant="outlined" sx={{ p: 2, textAlign: "center" }}>
+              <Paper key={stat.label} variant="outlined" sx={{ p: 2, textAlign: "center" }}>
                   <Typography variant="h5" fontWeight={700}>
                     {stat.value}
                   </Typography>
@@ -2172,9 +2136,8 @@ const mainColumns = useMemo(() => {
                     {stat.label}
                   </Typography>
                 </Paper>
-              </Grid>
             ))}
-          </Grid>
+          </Box>
           <TextField
             label="Headcount"
             type="number"
@@ -2216,51 +2179,6 @@ const mainColumns = useMemo(() => {
           <Typography component="label" htmlFor="service-event-select" sx={{ display: "block", mb: 0.5, color: mute, fontSize: "0.75rem", fontWeight: 600, fontFamily: BODY }}>
             Global event
           </Typography>
-          {/* <Select
-            id="service-event-select"
-            size="small"
-            value={currentSessionId}
-            onChange={(e) => setCurrentSessionId(e.target.value)}
-            displayEmpty
-            inputProps={{ "aria-label": "Global event" }}
-            sx={{
-              width: { xs: "100%", sm: 293 },
-              ...inputSx["& .MuiOutlinedInput-root"],
-              height: 40,
-              fontFamily: BODY,
-              fontSize: "0.9rem",
-              "& fieldset": { borderColor: line, borderWidth: 1.5 },
-              "&:hover fieldset": { borderColor: accent },
-              "&.Mui-focused fieldset": { borderColor: accent, borderWidth: 1.5 },
-            }}
-          >
-            <MenuItem value="">
-              <Typography color="text.secondary" sx={{ fontSize: "inherit" }}>
-                {isLoadingEvents ? "Loading events…" : "Select global event"}
-              </Typography>
-            </MenuItem>
-            {menuEvents.map((ev) => (
-              <MenuItem key={ev.id} value={ev.id}>
-                <Typography variant="body2" fontWeight="medium" noWrap>
-                  {ev.eventName}
-                </Typography>
-              </MenuItem>
-            ))}
-            {menuEvents.length === 0 && events.length > 0 && (
-              <MenuItem disabled>
-                <Typography variant="body2" color="text.secondary" fontStyle="italic">
-                  No open global events
-                </Typography>
-              </MenuItem>
-            )}
-            {events.length === 0 && !isLoadingEvents && (
-              <MenuItem disabled>
-                <Typography variant="body2" color="text.secondary" fontStyle="italic">
-                  No events available
-                </Typography>
-              </MenuItem>
-            )}
-          </Select> */}
         </Box>
         <Typography sx={{ pb: { xs: 0, sm: 0.5 }, color: mute, fontSize: "0.8125rem", fontWeight: 600, fontFamily: BODY }}>
           {currentSessionId ? "Service open" : "Select an event to start"}
@@ -2268,28 +2186,61 @@ const mainColumns = useMemo(() => {
       </Box>
 
       {/* Stats Cards */}
-      <Grid container spacing={cardSpacing} mb={cardSpacing}>
-        <Grid item xs={4}>
+      <Box
+        mb={cardSpacing}
+        sx={{
+          display: "grid",
+          gap: cardSpacing,
+          gridTemplateColumns: { xs: "repeat(6, minmax(0, 1fr))", md: "repeat(5, minmax(0, 1fr))" },
+        }}
+      >
+        <Box sx={{ gridColumn: { xs: "span 2", md: "span 1" }, minWidth: 0 }}>
           <StatsCard title="Present" count={presentCount} icon={<GroupIcon />} color="primary"
             onClick={() => { if (currentSessionId) { setModalOpen(true); setModalSearch(""); setModalPage(0); } }}
             disabled={!currentSessionId} />
-        </Grid>
-        <Grid item xs={4}>
+        </Box>
+        <Box sx={{ gridColumn: { xs: "span 2", md: "span 1" }, minWidth: 0 }}>
           <StatsCard title="New People" count={newPeopleCount} icon={<PersonAddAltIcon />} color="success"
             onClick={() => { if (currentSessionId) { setNewPeopleModalOpen(true); setNewPeopleSearch(""); setNewPeoplePage(0); } }}
             disabled={!currentSessionId} />
-        </Grid>
-        <Grid item xs={4}>
+        </Box>
+        <Box sx={{ gridColumn: { xs: "span 2", md: "span 1" }, minWidth: 0 }}>
           <StatsCard title="Consolidated" count={consolidationCount} icon={<MergeIcon />} color="secondary"
             onClick={() => { if (currentSessionId) { setConsolidatedModalOpen(true); setConsolidatedSearch(""); setConsolidatedPage(0); } }}
             disabled={!currentSessionId} />
-        </Grid>
-      </Grid>
+        </Box>
+
+        {/* NEW: Headcount (editable by the registration team) and Surplus/Deficit */}
+        <Box sx={{ gridColumn: { xs: "span 3", md: "span 1" }, minWidth: 0 }}>
+          <HeadcountCard
+            sessionId={currentSessionId}
+            presentCount={presentCount}
+            savedHeadcount={realTimeData?.headcount}
+            onSaved={(value) => setRealTimeData((prev) => ({ ...(prev || {}), headcount: value }))}
+            disabled={!currentSessionId}
+          />
+        </Box>
+        <Box sx={{ gridColumn: { xs: "span 3", md: "span 1" }, minWidth: 0 }}>
+          <SurplusDeficitCard
+            headcount={getEffectiveHeadcount(realTimeData?.headcount, presentCount)}
+            presentCount={presentCount}
+            disabled={!currentSessionId}
+          />
+        </Box>
+      </Box>
 
       {/* Controls Row */}
       <Box mb={cardSpacing}>
-        <Grid container spacing={1} mb={1} alignItems="center">
-          <Grid item xs={12} sm={6} md={5}>
+        <Box
+          mb={1}
+          sx={{
+            display: "grid",
+            gap: 1,
+            alignItems: "center",
+            gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))", md: "minmax(0, 5fr) minmax(0, 4fr) auto" },
+          }}
+        >
+          <Box sx={{ minWidth: 0 }}>
             <Select size="small" value={currentSessionId} onChange={e => setCurrentSessionId(e.target.value)}
               displayEmpty fullWidth sx={{ boxShadow: 1, fontSize: isSm ? "0.8rem" : "0.9rem" }}>
               <MenuItem value="">
@@ -2309,17 +2260,17 @@ const mainColumns = useMemo(() => {
                 <MenuItem disabled><Typography variant="body2" color="text.secondary" fontStyle="italic">No events available</Typography></MenuItem>
               )}
             </Select>
-          </Grid>
-          <Grid item xs={12} sm={6} md={4}>
+          </Box>
+          <Box sx={{ minWidth: 0 }}>
             {activeTab === 0
               ? <TextField size="small" placeholder="Search attendees…" value={search}
                 onChange={e => { setSearch(e.target.value); setPage(0); }} fullWidth sx={{ boxShadow: 1 }} />
               : <TextField size="small" placeholder="Search events…" value={eventSearch}
                 onChange={e => setEventSearch(e.target.value)} fullWidth sx={{ boxShadow: 1 }} />
             }
-          </Grid>
+          </Box>
           {!isMd && (
-            <Grid item md={3}>
+            <Box sx={{ minWidth: 0 }}>
               <Stack direction="row" spacing={1} justifyContent="flex-end" alignItems="center">
                 <ActionButtons
                   currentSessionId={currentSessionId} isDarkMode={isDarkMode} isSm={isSm}
@@ -2330,9 +2281,9 @@ const mainColumns = useMemo(() => {
                   handleFullRefresh={handleFullRefresh} theme={theme}
                 />
               </Stack>
-            </Grid>
+            </Box>
           )}
-        </Grid>
+        </Box>
         {isMd && (
           <Stack direction="row" spacing={isSm ? 0.5 : 1} justifyContent="flex-start" alignItems="center" flexWrap="wrap" gap={0.5}>
             <ActionButtons
@@ -2349,8 +2300,7 @@ const mainColumns = useMemo(() => {
           </Stack>
         )}
         </Box>
-      
-
+    
       {/* Tabs + Content */}
       <Box sx={{ width: "100%" }}>
         <Tabs
@@ -2454,7 +2404,7 @@ const mainColumns = useMemo(() => {
               onViewConverts={handleViewConsolidated} onUnsaveEvent={handleUnsaveEvent}
               onViewEventStats={handleViewEventStats}
               events={getFilteredClosedEvents()} searchTerm={eventSearch}
-              isLoading={isLoadingEvents && events.length === 0 && isLoadingHistory}
+              isLoading={historyLoading || (isLoadingEvents && events.length === 0 && isLoadingHistory)}
               unsaveLoadingId={unsaveLoadingId}
             />
           </Box>
@@ -2827,4 +2777,4 @@ function ActionButtons({
   );
 }
 
-export default ServiceCheckIn;
+export default ServiceCheckIn
