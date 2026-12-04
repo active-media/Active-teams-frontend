@@ -5,8 +5,9 @@ import {
   Stack, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton,
   ToggleButtonGroup, Typography,
 } from "@mui/material";
-import { ChevronRight, ArrowUpward, ArrowDownward } from "@mui/icons-material";
-import { Line } from "react-chartjs-2";
+import ChevronRight from "@mui/icons-material/ChevronRight";
+import ArrowUpward from "@mui/icons-material/ArrowUpward";
+import ArrowDownward from "@mui/icons-material/ArrowDownward";import { Line } from "react-chartjs-2";
 import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, Legend } from "chart.js";
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, Legend);

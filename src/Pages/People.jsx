@@ -39,24 +39,22 @@ import {
   LinearProgress,
   Grid,
 } from "@mui/material";
-import {
-  Search as SearchIcon,
-  MoreVert as MoreVertIcon,
-  Edit as EditIcon,
-  Delete as DeleteIcon,
-  Email as EmailIcon,
-  Phone as PhoneIcon,
-  LocationOn as LocationIcon,
-  Group as GroupIcon,
-  ViewModule as ViewModuleIcon,
-  ViewList as ViewListIcon,
-  People as PeopleIcon,
-  PersonOutline as PersonOutlineIcon,
-  EmojiEvents as WinIcon,
-  Handshake as ConsolidateIcon,
-  School as DiscipleIcon,
-  Send as SendIcon,
-} from "@mui/icons-material";
+import SearchIcon from "@mui/icons-material/Search";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
+import EditIcon from "@mui/icons-material/Edit";
+import DeleteIcon from "@mui/icons-material/Delete";
+import EmailIcon from "@mui/icons-material/Email";
+import PhoneIcon from "@mui/icons-material/Phone";
+import LocationIcon from "@mui/icons-material/LocationOn";
+import GroupIcon from "@mui/icons-material/Group";
+import ViewModuleIcon from "@mui/icons-material/ViewModule";
+import ViewListIcon from "@mui/icons-material/ViewList";
+import PeopleIcon from "@mui/icons-material/People";
+import PersonOutlineIcon from "@mui/icons-material/PersonOutline";
+import WinIcon from "@mui/icons-material/EmojiEvents";
+import ConsolidateIcon from "@mui/icons-material/Handshake";
+import DiscipleIcon from "@mui/icons-material/School";
+import SendIcon from "@mui/icons-material/Send";
 import AddPersonDialog from "../components/AddPersonDialog";
 import PeopleListView from "../components/PeopleListView";
 import DeleteConfirmationModal from "../components/DeleteConfirmationModal";
