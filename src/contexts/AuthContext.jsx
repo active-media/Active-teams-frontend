@@ -13,7 +13,6 @@ export { supabase };
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const KEY_USER = "userProfile";
-const KEY_PROFILE_PIC = "profilePic";
 const KEY_LEADERS = "leaders";
 const KEY_IS_LEADER = "isLeader";
 const KEY_JWT_TOKEN = "jwtToken";
@@ -22,7 +21,6 @@ const KEY_PERSON_ID = "personId";
 
 const STALE_KEYS = [
   KEY_USER,
-  KEY_PROFILE_PIC,
   KEY_LEADERS,
   KEY_IS_LEADER,
   KEY_PERSON_ID,
@@ -46,17 +44,23 @@ const getDefaultAvatar = (userData) => {
   return DEFAULT_AVATARS.neutral;
 };
 
+const isDefaultAvatar = (url) =>
+  !!url && Object.values(DEFAULT_AVATARS).includes(url);
+
 const ensureUserWithAvatar = (userData) => {
   if (!userData) return null;
   const normalizedRole = userData.role?.trim() || "user";
   const isSupremeAdmin =
     userData.is_supreme_admin === true || userData.is_supreme_admin === "true";
-  const profilePicture =
+  const candidatePicture =
     userData.profile_picture ||
     userData.avatarUrl ||
     userData.profilePicUrl ||
-    localStorage.getItem(KEY_PROFILE_PIC) ||
-    getDefaultAvatar(userData);
+    "";
+  const profilePicture =
+    candidatePicture && !isDefaultAvatar(candidatePicture)
+      ? candidatePicture
+      : getDefaultAvatar(userData);
 
   return {
     ...userData,
@@ -111,9 +115,6 @@ export const AuthProvider = ({ children }) => {
     // working branch which dropped the write.
     if (withAvatar.person_id) {
       localStorage.setItem(KEY_PERSON_ID, withAvatar.person_id);
-    }
-    if (withAvatar.profile_picture) {
-      localStorage.setItem(KEY_PROFILE_PIC, withAvatar.profile_picture);
     }
   };
 
@@ -530,7 +531,7 @@ export const AuthProvider = ({ children }) => {
   // ── Cross-tab storage sync ─────────────────────────────────────────────────
   useEffect(() => {
     const handleStorageChange = (e) => {
-      if (e.key === KEY_USER || e.key === KEY_PROFILE_PIC) {
+      if (e.key === KEY_USER) {
         const raw = localStorage.getItem(KEY_USER);
         if (raw) {
           try {

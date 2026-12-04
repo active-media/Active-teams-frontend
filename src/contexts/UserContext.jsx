@@ -21,14 +21,18 @@ const getDefaultAvatar = (userDataOrGender) => {
   return DEFAULT_AVATARS.neutral;
 };
 
+const isDefaultAvatar = (url) =>
+  !!url && Object.values(DEFAULT_AVATARS).includes(url);
+
 const getProfilePictureFromUser = (userData) => {
   if (!userData) return DEFAULT_AVATARS.neutral;
-  return (
+  const candidate =
     userData.profile_picture ||
-    userData.avatarUrl       ||
-    userData.profilePicUrl   ||
-    getDefaultAvatar(userData)
-  );
+    userData.avatarUrl ||
+    userData.profilePicUrl ||
+    "";
+  if (candidate && !isDefaultAvatar(candidate)) return candidate;
+  return getDefaultAvatar(userData);
 };
 
 const normalizeUserProfile = (userData) => {
@@ -62,8 +66,7 @@ export const UserProvider = ({ children }) => {
           setUserProfileState(normalized);
           setProfilePicState(normalized.profile_picture);
         } else {
-          const savedPic = localStorage.getItem("profilePic");
-          setProfilePicState(savedPic || DEFAULT_AVATARS.neutral);
+          setProfilePicState(DEFAULT_AVATARS.neutral);
         }
       } catch (e) {
         console.error("UserContext hydration error:", e);
@@ -86,9 +89,7 @@ export const UserProvider = ({ children }) => {
       localStorage.setItem("userProfile", JSON.stringify(updated));
     }
 
-    if (newPic && !Object.values(DEFAULT_AVATARS).includes(newPic)) {
-      localStorage.setItem("profilePic", newPic);
-    }
+    // Profile picture is persisted via user profile / Supabase, not a separate localStorage key.
   }, [userProfile]);
 
   // ── setUserProfile ────────────────────────────────────────────────────────
@@ -97,14 +98,12 @@ export const UserProvider = ({ children }) => {
       setUserProfileState(null);
       setProfilePicState(DEFAULT_AVATARS.neutral);
       localStorage.removeItem("userProfile");
-      localStorage.removeItem("profilePic");
       return;
     }
     const normalized = normalizeUserProfile(newProfile);
     setUserProfileState(normalized);
     setProfilePicState(normalized.profile_picture);
     localStorage.setItem("userProfile",  JSON.stringify(normalized));
-    localStorage.setItem("profilePic",   normalized.profile_picture);
   }, []);
 
   const loadUserProfile = useCallback(() => {
@@ -119,7 +118,6 @@ export const UserProvider = ({ children }) => {
     setUserProfileState(null);
     setProfilePicState(DEFAULT_AVATARS.neutral);
     localStorage.removeItem("userProfile");
-    localStorage.removeItem("profilePic");
   }, []);
 
   return (
