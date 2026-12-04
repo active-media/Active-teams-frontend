@@ -47,22 +47,20 @@ import {
 } from "@mui/material";
 import Collapse from "@mui/material/Collapse";
 import ExpandMore from "@mui/icons-material/ExpandMore";
-import {
-  People,
-  Task,
-  Warning,
-  Refresh,
-  Add,
-  Close,
-  ChevronLeft,
-  ChevronRight,
-  Save,
-  Event,
-  Download,
-  Search,
-  KeyboardArrowDown,
-  Check,
-} from "@mui/icons-material";
+import People from "@mui/icons-material/People";
+import Task from "@mui/icons-material/Task";
+import Warning from "@mui/icons-material/Warning";
+import Refresh from "@mui/icons-material/Refresh";
+import Add from "@mui/icons-material/Add";
+import Close from "@mui/icons-material/Close";
+import ChevronLeft from "@mui/icons-material/ChevronLeft";
+import ChevronRight from "@mui/icons-material/ChevronRight";
+import Save from "@mui/icons-material/Save";
+import Event from "@mui/icons-material/Event";
+import Download from "@mui/icons-material/Download";
+import Search from "@mui/icons-material/Search";
+import KeyboardArrowDown from "@mui/icons-material/KeyboardArrowDown";
+import Check from "@mui/icons-material/Check";
 import { toast } from "react-toastify";
 import * as XLSX from "xlsx";
 import { AuthContext } from "../contexts/AuthContext";

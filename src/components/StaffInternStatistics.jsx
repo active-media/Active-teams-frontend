@@ -21,7 +21,8 @@ import {
   TableHead,
   TableRow,
 } from "@mui/material";
-import { Search, Download } from "@mui/icons-material";
+import Search from "@mui/icons-material/Search";
+import Download from "@mui/icons-material/Download";
 import { toast } from "react-toastify";
 import { Line } from "react-chartjs-2";
 import * as XLSX from "xlsx";

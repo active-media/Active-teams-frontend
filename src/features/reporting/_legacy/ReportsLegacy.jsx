@@ -24,16 +24,14 @@ import {
   Chip,
   Stack,
 } from "@mui/material";
-import {
-  Search as SearchIcon,
-  Description as DescriptionIcon,
-  PlayArrow as PlayArrowIcon,
-  Close as CloseIcon,
-  ArrowBack as ArrowBackIcon,
-  History as HistoryIcon,
-  PictureAsPdf as PictureAsPdfIcon,
-  Download as DownloadIcon,
-} from "@mui/icons-material";
+import SearchIcon from "@mui/icons-material/Search";
+import DescriptionIcon from "@mui/icons-material/Description";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import CloseIcon from "@mui/icons-material/Close";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import HistoryIcon from "@mui/icons-material/History";
+import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
+import DownloadIcon from "@mui/icons-material/Download";
 
 import { AuthContext } from "../../../contexts/AuthContext";
 

@@ -3,7 +3,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { AuthContext } from "../contexts/AuthContext";
 import { normalizeRole } from "../utils/roleNormalizer";
 import { Box, Typography, Paper, Button, CircularProgress } from "@mui/material";
-import { Block } from "@mui/icons-material";
+import Block from "@mui/icons-material/Block";
 
 const SYSTEM_ROLES = ['admin', 'leader', 'leaderAt12', 'user', 'registrant'].map(normalizeRole);
 
