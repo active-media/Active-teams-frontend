@@ -15,6 +15,7 @@ import { API_BASE } from "../api/config.js";
  */
 export async function migrateLegacyAccount(email, password) {
   let response;
+  let supabaseMessage = "Could not create the Supabase account: Password should be at least 6 characters.";
   try {
     response = await fetch(`${API_BASE}/auth/migrate-legacy`, {
       method: "POST",
@@ -36,12 +37,24 @@ export async function migrateLegacyAccount(email, password) {
     body = {};
   }
 
-  if (!response.ok) {
+  if (!response.ok && body.detail === supabaseMessage ) {
+
+    return {
+      ok: false,
+      status: response.status,
+      message: "Your password is too short; set a new password by using the 'Forgot Password' link below",
+    };
+
+  }
+
+   if (!response.ok) {
+
     return {
       ok: false,
       status: response.status,
       message: body?.detail || "Could not migrate the account",
     };
+    
   }
 
   return {
