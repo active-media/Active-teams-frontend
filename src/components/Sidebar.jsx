@@ -84,7 +84,7 @@ const allMenuItems = [
     label: 'Service Check-in', 
     path: '/service-check-in', 
     icon: HowToReg, 
-    roles: ['admin', 'registrant', 'leaderat12', 'leader'],
+    roles: ['admin', 'registrant', 'leaderat12'],
     level: 1
   },
   { 
@@ -104,13 +104,13 @@ const allMenuItems = [
   { 
     label: 'REPORTING', 
     divider: true, 
-    roles: [] 
+    roles: ['admin'] 
   },
   { 
     label: 'Reports', 
     path: '/reports', 
     icon: Description, 
-    roles: ['admin', 'leader', 'leaderat12'],
+    roles: ['admin'],
     level: 3
   },
   { 
@@ -124,14 +124,14 @@ const allMenuItems = [
     label: 'Reporting Dashboard', 
     path: '/reporting/dashboard', 
     icon: BarChart, 
-    roles: ['admin', 'leader', 'leaderat12'],
+    roles: ['admin'],
     level: 3
   },
   {
     label: 'Report History',
     path: '/reporting/history',
     icon: AccessTime,
-    roles: ['admin', 'leader', 'leaderat12'],
+    roles: ['admin'],
     level: 3
   },
   { 
@@ -306,11 +306,12 @@ export default function Sidebar({ mode, setMode, installPromptEvent, onInstallPr
         setUserHasCell(true);
       }
       const filteredItems = allMenuItems.filter(item => {
-        // if (userRole === 'admin' ) {
-        //   return true;
-        // }
-        if (item.divider) {
+        if (userRole === 'admin' ) {
           return true;
+        }
+        if (item.divider) {
+          // Dividers have roles property; let the role check below handle visibility
+          // This will correctly hide dividers for users without the required role
         }
 
         if (isCustomRole) {
