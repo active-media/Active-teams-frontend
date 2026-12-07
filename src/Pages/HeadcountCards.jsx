@@ -1,7 +1,6 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import {
-  Paper, Typography, Tooltip, Box, useTheme, useMediaQuery,
-  Dialog, DialogTitle, DialogContent, DialogActions, TextField, Button,
+  Paper, Typography, Tooltip, Box, useTheme, useMediaQuery, InputBase,
 } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
 import { toast } from "react-toastify";
@@ -15,10 +14,8 @@ const BODY = "'Figtree', system-ui, sans-serif";
 // Roles allowed to edit the headcount
 const REG_TEAM_ROLES = ["admin", "registrant"];
 
-export const getEffectiveHeadcount = (savedHeadcount, presentCount) => {
-  const saved = Number(savedHeadcount) || 0;
-  return saved > 0 ? saved : Number(presentCount) || 0;
-};
+// The headcount starts at 0 and only changes when the registration team enters a number.
+export const getEffectiveHeadcount = (savedHeadcount) => Number(savedHeadcount) || 0;
 
 // comparing the headcount with the people recorded
 export const getVariance = (headcount, presentCount) => {
@@ -41,7 +38,7 @@ export const getVariance = (headcount, presentCount) => {
   };
 };
 
-function StatCard({ value, title, valueColor, onClick, disabled = false, tooltip = "", editable = false }) {
+function StatCard({ value, title, valueColor, onClick, disabled = false, tooltip = "", editable = false, editor = null }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const accent = theme.palette.primary.main;
@@ -55,7 +52,8 @@ function StatCard({ value, title, valueColor, onClick, disabled = false, tooltip
   const line = isDark ? "#2a2a38" : "#e3e1ec";
   const cardBg = isDark ? "#16161f" : "#ffffff";
 
-  const interactive = Boolean(onClick);
+  // While an inline editor is open the card is a plain div (an input cannot live inside a button)
+  const interactive = Boolean(onClick) && !editor;
   const clickable = interactive && !disabled;
 
   const card = (
@@ -76,6 +74,7 @@ function StatCard({ value, title, valueColor, onClick, disabled = false, tooltip
         "&:focus-visible": { outline: `3px solid ${accent}55`, outlineOffset: 1 },
       }}
     >
+      {editor || (
       <Typography
         sx={{
           fontFamily: DISPLAY, fontWeight: 800, lineHeight: 1,
@@ -85,6 +84,7 @@ function StatCard({ value, title, valueColor, onClick, disabled = false, tooltip
       >
         {value}
       </Typography>
+      )}
       <Typography
         sx={{
           mt: 0.5, color: mute, fontWeight: 600, fontFamily: BODY,
@@ -104,96 +104,118 @@ function StatCard({ value, title, valueColor, onClick, disabled = false, tooltip
   ) : card;
 }
 
-export function HeadcountCard({ sessionId, presentCount = 0, savedHeadcount = 0, onSaved, disabled = false }) {
+export function HeadcountCard({ sessionId, eventId, presentCount = 0, savedHeadcount = 0, onSaved, disabled = false }) {
   const { authFetch, user } = useContext(AuthContext);
+  const theme = useTheme();
+  const isDark = theme.palette.mode === "dark";
+  const ink = isDark ? "#f1f0f8" : "#1c1b2e";
 
   const canEdit =
     user?.is_supreme_admin === true || REG_TEAM_ROLES.includes(normalizeRole(user?.role));
-  const headcount = getEffectiveHeadcount(savedHeadcount, presentCount);
+  const headcount = getEffectiveHeadcount(savedHeadcount);
   const isEdited = (Number(savedHeadcount) || 0) > 0;
 
-  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [input, setInput] = useState("");
-  const [saving, setSaving] = useState(false);
+  const inputRef = useRef(null);
+  const finishing = useRef(false); // stops Enter + blur from saving twice
 
-  const openDialog = () => {
+  // Leave edit mode if the service changes underneath us
+  useEffect(() => { setEditing(false); }, [sessionId]);
+
+  const startEdit = () => {
+    finishing.current = false;
     setInput(String(headcount));
-    setOpen(true);
+    setEditing(true);
   };
 
-  const save = async (value) => {
+  const cancel = () => {
+    finishing.current = true;
+    setEditing(false);
+  };
+
+  // Saves straight away in the UI (so Balanced updates at once) and rolls back if the server refuses.
+  const commit = async () => {
+    if (finishing.current) return;
+    finishing.current = true;
+
+    const text = input.trim();
+    // Clearing the box puts the headcount back to 0
+    const isReset = text === "";
+    if (!isReset && (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)))) {
+      toast.error("Enter a whole number");
+      setEditing(false);
+      return;
+    }
+    const value = isReset ? 0 : parseInt(text, 10);
+    setEditing(false);
     if (!sessionId) return;
-    setSaving(true);
+    if (isReset ? !isEdited : value === headcount) return; // nothing changed
+
+    const previous = Number(savedHeadcount) || 0;
+    onSaved?.(value);
     try {
       const res = await authFetch(`${BASE_URL}/service-checkin/headcount`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: sessionId, headcount: value }),
+        body: JSON.stringify({ session_id: sessionId, event_id: eventId, headcount: value }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(typeof data.detail === "string" ? data.detail : "Failed to save headcount");
       }
-      onSaved?.(value);
-      toast.success(value > 0 ? "Headcount saved" : "Headcount reset to Present");
-      setOpen(false);
+      toast.success(isReset ? "Headcount reset to 0" : "Headcount saved");
     } catch (e) {
+      onSaved?.(previous);
       toast.error(e.message || "Failed to save headcount");
-    } finally {
-      setSaving(false);
     }
   };
 
-  const inputIsValid = /^\d+$/.test(input);
-  const preview = inputIsValid ? getVariance(parseInt(input, 10), presentCount) : null;
+  const editor = editing ? (
+    <InputBase
+      autoFocus
+      inputRef={inputRef}
+      value={input}
+      onChange={(e) => setInput(e.target.value.replace(/[^\d]/g, ""))}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") { e.preventDefault(); commit(); }
+        if (e.key === "Escape") { e.preventDefault(); cancel(); }
+      }}
+      onFocus={(e) => e.target.select()}
+      inputProps={{ inputMode: "numeric", "aria-label": "Headcount" }}
+      sx={{
+        width: "100%",
+        color: ink,
+        fontFamily: DISPLAY,
+        fontWeight: 800,
+        lineHeight: 1,
+        "& input": {
+          p: 0, MozAppearance: "textfield",
+          height: "auto",
+          fontSize: { xs: "1.5rem", sm: "1.7rem", md: "2rem", lg: "2.1rem" },
+          borderBottom: `2px solid ${theme.palette.primary.main}`,
+        },
+      }}
+    />
+  ) : null;
 
   return (
-    <>
-      <StatCard
-        value={headcount}
-        title="Headcount"
-        disabled={disabled}
-        editable
-        onClick={canEdit ? openDialog : undefined}
-        tooltip={
-          disabled
-            ? ""
-            : `${isEdited ? "Edited" : "Same as Present"}. ${
-                canEdit ? "Click to edit the headcount" : "Only the registration team can edit the headcount"
-              }`
-        }
-      />
-
-      <Dialog open={open} onClose={() => !saving && setOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Edit headcount</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            type="number"
-            label="Headcount"
-            sx={{ mt: 1 }}
-            value={input}
-            inputProps={{ min: 0 }}
-            onChange={(e) => setInput(e.target.value)}
-            helperText={
-              preview
-                ? `${presentCount} recorded in People. ${
-                    preview.kind === "balanced" ? "Balanced." : `${preview.label} of ${Math.abs(preview.diff)}.`
-                  }`
-                : `${presentCount} recorded in People so far.`
-            }
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => save(0)} disabled={saving}>Reset to Present</Button>
-          <Button onClick={() => setOpen(false)} disabled={saving}>Cancel</Button>
-          <Button variant="contained" disabled={saving || !inputIsValid} onClick={() => save(parseInt(input, 10))}>
-            {saving ? "Saving..." : "Save"}
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </>
+    <StatCard
+      value={headcount}
+      title="Headcount"
+      disabled={disabled}
+      editable
+      editor={editor}
+      onClick={canEdit ? startEdit : undefined}
+      tooltip={
+        disabled || editing
+          ? ""
+          : `${isEdited ? "Edited" : "Not set yet"}. ${
+              canEdit ? "Click to edit the headcount" : "Only the registration team can edit the headcount"
+            }`
+      }
+    />
   );
 }
 
