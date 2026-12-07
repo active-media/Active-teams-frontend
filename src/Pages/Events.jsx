@@ -699,6 +699,7 @@ const generateDynamicColumns = (events, isOverdue, selectedEventTypeFilter, even
   const sampleEvent = events[0];
   const filteredFields = Object.keys(sampleEvent).filter((key) => {
     const keyLower = key.toLowerCase();
+    const isHierarchyField = ["leader1", "leader12", "leader144", "leader1728"].includes(keyLower);
     const excludedFields = [
       "event_id","session_id","reminder_emails",
       "persistent_attendees", "uuid", "did_not_meet", "status", "week_identifier",
@@ -719,7 +720,7 @@ const generateDynamicColumns = (events, isOverdue, selectedEventTypeFilter, even
     const containsLeader1 = keyLower.includes("leader1") || keyLower.includes("leader@1") || keyLower.includes("leader at 1");
     const shouldExcludeLeader1 = containsLeader1 && !isCellType;
     const containsPersonSteps = keyLower.includes("person") && keyLower.includes("steps");
-    return !(exactMatch || caseInsensitiveMatch || containsOverdue || containsDisplayDate || containsOriginated || containsLeader12 || shouldExcludeLeader1 || containsPersonSteps);
+    return !(exactMatch || caseInsensitiveMatch || containsOverdue || containsDisplayDate || containsOriginated || containsLeader12 || shouldExcludeLeader1 || containsPersonSteps || (isCellType && isHierarchyField));
   });
 
   // Keep every column that starts with "event" together (Event Name,
@@ -750,6 +751,30 @@ const generateDynamicColumns = (events, isOverdue, selectedEventTypeFilter, even
       },
     })),
   );
+
+  if (isCellType) {
+    columns.push(
+      ...[
+        ["leader1", "Leader @1"],
+        ["leader12", "Leader @12"],
+        ["leader144", "Leader @144"],
+        ["leader1728", "Leader @1728"],
+      ].map(([field, headerName]) => ({
+        field,
+        headerName,
+        flex: 1,
+        minWidth: 130,
+        renderCell: (params) => {
+          const value = params.value;
+          return (
+            <Box sx={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 180 }} title={value ? String(value) : "N/A"}>
+              {value || "N/A"}
+            </Box>
+          );
+        },
+      })),
+    );
+  }
 
   return columns;
 };
@@ -1024,16 +1049,26 @@ ${xmlCols}
           {event.eventLeaderName || "N/A"}
         </span>
       </div>
-      {isCellEvent && (
+      {isCellEvent ? (
+        <>
+          {[
+            ["Leader @1:", event.leader1],
+            ["Leader @12:", event.leader12],
+            ["Leader @144:", event.leader144],
+            ["Leader @1728:", event.leader1728],
+          ].map(([label, value]) => (
+            <div key={label} style={styles.mobileCardRow}>
+              <span style={styles.mobileCardLabel}>{label}</span>
+              <span style={styles.mobileCardValue}>{value || "N/A"}</span>
+            </div>
+          ))}
+        </>
+      ) : (
         <div style={styles.mobileCardRow}>
-          <span style={styles.mobileCardLabel}>Leader @1:</span>
-          <span style={styles.mobileCardValue}>{event.leader1 || "N/A"}</span>
+          <span style={styles.mobileCardLabel}>Leader @12:</span>
+          <span style={styles.mobileCardValue}>{event.leader12 || "N/A"}</span>
         </div>
       )}
-      <div style={styles.mobileCardRow}>
-        <span style={styles.mobileCardLabel}>Leader @12:</span>
-        <span style={styles.mobileCardValue}>{event.leader12 || "N/A"}</span>
-      </div>
       <div style={styles.mobileActions}>
         <Tooltip title={`View Attendance (${attendeesCount} people)`}>
           <IconButton

@@ -166,6 +166,9 @@ const CreateEvents = ({ user, isModal, onClose, eventTypes, selectedEventType, s
   const { authFetch } = useContext(AuthContext);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [peopleData, setPeopleData] = useState([]);
+  const [selectedLeaderPerson, setSelectedLeaderPerson] = useState(null);
+  const [leaderHierarchy, setLeaderHierarchy] = useState({});
+  const leaderDetailsRequestRef = useRef(0);
   const [priceTiers, setPriceTiers] = useState([]);
   const [isTicketedEvent,setIsTicketedEvent] = useState(false);
   const [isTrainingEvent,setIsTrainingEvent] = useState(false);
@@ -461,6 +464,8 @@ const fetchPeople = async (q) => {
     const data = await res.json();
     const people = data?.results || [];
     const formatted = people.map((p) => ({
+      ...p,
+      personRecord: p,
       id:            p._id,
       fullName:      p.FullName || `${p.Name || ""} ${p.Surname || ""}`.trim(),
       email:         p.Email || p.email || "",
@@ -645,6 +650,9 @@ const fetchPeople = async (q) => {
   };
 
   const resetForm = () => {
+    leaderDetailsRequestRef.current += 1;
+    setSelectedLeaderPerson(null);
+    setLeaderHierarchy({});
     setFormData({
       eventType: selectedEventTypeObj?.name || selectedEventType || "",
       eventName: "",
@@ -807,7 +815,11 @@ const fetchPeople = async (q) => {
         location: formData.location,
         eventLeader: formData.eventLeader,
         eventLeaderName: formData.eventLeader,
-        eventLeaderEmail: formData.eventLeaderEmail?.trim() || "",
+        eventLeaderEmail:
+          selectedLeaderPerson?.Email ||
+          selectedLeaderPerson?.email ||
+          formData.eventLeaderEmail?.trim() ||
+          "",
         description: formData.description,
         userEmail: user?.email || "",
         recurring_day: formData.recurringDays,
@@ -1606,6 +1618,9 @@ const fetchPeople = async (q) => {
                 onChange={(e) => {
                   const value = e.target.value;
                   handleChange("eventLeader", value);
+                  leaderDetailsRequestRef.current += 1;
+                  setSelectedLeaderPerson(null);
+                  setLeaderHierarchy({});
                   setPeopleData([]);
                   if (autoPopulatedFields.size > 0) {
                     setAutoPopulatedFields(new Set());
@@ -1706,6 +1721,28 @@ const fetchPeople = async (q) => {
                         setPeopleSearchError("");
                         const selectedName = person.fullName;
                         const selectedEmail = person.email;
+                        const selectedPerson = person.personRecord || person;
+                        const selectedPersonId = selectedPerson._id;
+                        const hierarchyFields = [
+                          ["Leader @1", "leader1"],
+                          ["Leader @12", "leader12"],
+                          ["Leader @144", "leader144"],
+                          ["Leader @1728", "leader1728"],
+                        ];
+                        const getHierarchy = (record) => ({
+                          leader1: record?.["Leader @1"] ?? record?.leader1 ?? "",
+                          leader12: record?.["Leader @12"] ?? record?.leader12 ?? "",
+                          leader144: record?.["Leader @144"] ?? record?.leader144 ?? "",
+                          leader1728: record?.["Leader @1728"] ?? record?.leader1728 ?? "",
+                        });
+                        const hasLoadedHierarchy = hierarchyFields.every(
+                          ([personField, normalizedField]) =>
+                            Object.prototype.hasOwnProperty.call(selectedPerson, personField) ||
+                            Object.prototype.hasOwnProperty.call(selectedPerson, normalizedField),
+                        );
+                        const detailsRequestId = ++leaderDetailsRequestRef.current;
+                        setSelectedLeaderPerson(selectedPerson);
+                        setLeaderHierarchy(getHierarchy(selectedPerson));
 
                         if (hasPersonSteps && !isGlobalEvent) {
                           const populated = new Set(Object.keys(person.leaderValues || {}));
@@ -1715,8 +1752,8 @@ const fetchPeople = async (q) => {
                             ...prev,
                             eventLeader: selectedName,
                             eventName: selectedName,
-                            eventLeaderEmail: selectedEmail.toLowerCase(),
-                            email: selectedEmail.toLowerCase(),
+                            eventLeaderEmail: selectedEmail,
+                            email: selectedEmail,
                             ...(person.leaderValues || {}),
                           }));
                         } else {
@@ -1724,10 +1761,32 @@ const fetchPeople = async (q) => {
                           setFormData((prev) => ({
                             ...prev,
                             eventLeader: selectedName,
-                            eventLeaderEmail: selectedEmail.toLowerCase(),
+                            eventLeaderEmail: selectedEmail,
                           }));
                         }
                         setPeopleData([]);
+
+                        if (selectedPersonId && !hasLoadedHierarchy) {
+                          authFetch(
+                            `${BACKEND_URL}/people/${encodeURIComponent(selectedPersonId)}`,
+                          )
+                            .then(async (response) => {
+                              if (!response.ok) {
+                                throw new Error(`Person details lookup failed (${response.status})`);
+                              }
+                              const data = await response.json();
+                              const personDetails = data?.person || data;
+                              if (detailsRequestId !== leaderDetailsRequestRef.current) return;
+                              setSelectedLeaderPerson(personDetails);
+                              setLeaderHierarchy(getHierarchy(personDetails));
+                            })
+                            .catch((error) => {
+                              console.error("Failed to load event leader hierarchy:", error);
+                              if (detailsRequestId === leaderDetailsRequestRef.current) {
+                                toast.error("Could not load the selected event leader's hierarchy.");
+                              }
+                            });
+                        }
                       }}
                     >
                       <Typography variant="body1" fontWeight="500">
@@ -1749,6 +1808,23 @@ const fetchPeople = async (q) => {
                   ))}
                 </Box>
               )}
+
+              {[
+                ["Leader @1", "leader1"],
+                ["Leader @12", "leader12"],
+                ["Leader @144", "leader144"],
+                ["Leader @1728", "leader1728"],
+              ].map(([label, field]) => (
+                <TextField
+                  key={field}
+                  label={label}
+                  value={leaderHierarchy[field] || ""}
+                  fullWidth
+                  size="small"
+                  sx={{ mb: 2, ...darkModeStyles.textField }}
+                  InputProps={{ readOnly: true }}
+                />
+              ))}
 
               {!isSearchingPeople &&
                 !peopleSearchError &&
