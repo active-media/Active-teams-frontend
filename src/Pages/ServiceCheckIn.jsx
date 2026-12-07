@@ -350,12 +350,12 @@ function ServiceCheckIn() {
     bgcolor: cardBg,
     "&:hover": { borderColor: accent, borderWidth: 1.5, bgcolor: cardBg },
   };
-  const iconBtnSx = (disabled) => ({
+  const iconBtnSx = useCallback((disabled) => ({
     p: isSm ? "4px" : "7px",
     color: mute,
     opacity: disabled ? 0.4 : 1,
     "&:hover": { bgcolor: fieldBg, color: ink },
-  });
+  }), [isSm, mute, fieldBg, ink]);
 
   const rv = useCallback(
     (xs, sm, md, lg, xl) => {
@@ -1614,9 +1614,9 @@ function ServiceCheckIn() {
     if (!currentSessionId) { toast.error("Please select an event first"); return; }
     const currentEvent = events.find(e => e.session_id === currentSessionId);
     if (!currentEvent) { toast.error("Selected event not found"); return; }
-    setHeadcountValue(String(getEffectiveHeadcount(realTimeData?.headcount, presentCount)));
+    setHeadcountValue(String(getEffectiveHeadcount(realTimeData?.headcount)));
     setSaveSummaryOpen(true);
-  }, [currentSessionId, events, realTimeData?.headcount, presentCount]);
+  }, [currentSessionId, events, realTimeData?.headcount]);
 
   const handleConfirmSaveAndCloseEvent = useCallback(async () => {
     if (!currentSessionId) { toast.error("Please select an event first"); return; }
@@ -1725,7 +1725,7 @@ function ServiceCheckIn() {
     } finally {
       setIsClosingEvent(false);
     }
-  }, [currentSessionId, events, headcountValue, authFetch, getEventId, fetchEvents, attendees, realTimeData?.attendanceData, realTimeData?.consolidation_count, realTimeData?.consolidations, realTimeData?.newPeople, realTimeData?.new_people, realTimeData?.new_people_count, realTimeData?.present_attendees, realTimeData?.present_count, attendanceCount, user?.email]);
+  }, [currentSessionId, events, headcountValue, authFetch, getEventId, fetchEvents, attendees, realTimeData?.attendanceData, realTimeData?.consolidation_count, realTimeData?.consolidations, realTimeData?.newPeople, realTimeData?.new_people, realTimeData?.new_people_count, realTimeData?.present_attendees, attendanceCount, user?.email]);
 
   // session_id of the event currently being reopened. Drives the per-row
   // Reopen loader in EventHistory; null when no reopen is in flight.
@@ -2034,7 +2034,7 @@ const mainColumns = useMemo(() => {
     },
   ];
 }, [isXs, isSm, currentSessionId, checkInLoading, handleEditClick, handleToggleCheckIn,
-    ink, mute, line, accent, fieldBg]);
+    ink, mute, line, accent, fieldBg, iconBtnSx]);
 
 
 
@@ -2144,7 +2144,7 @@ const mainColumns = useMemo(() => {
             value={headcountValue}
             onChange={(event) => setHeadcountValue(event.target.value)}
             inputProps={{ min: 0, step: 1 }}
-            helperText="Defaults to attendance. Adjust if the actual headcount differs."
+            helperText="Starts from the headcount entered on the check-in screen. Adjust if it differs."
             fullWidth
             autoFocus
           />
@@ -2214,6 +2214,7 @@ const mainColumns = useMemo(() => {
         <Box sx={{ gridColumn: { xs: "span 3", md: "span 1" }, minWidth: 0 }}>
           <HeadcountCard
             sessionId={currentSessionId}
+            eventId={getEventId(currentSessionId)}
             presentCount={presentCount}
             savedHeadcount={realTimeData?.headcount}
             onSaved={(value) => setRealTimeData((prev) => ({ ...(prev || {}), headcount: value }))}
@@ -2222,7 +2223,7 @@ const mainColumns = useMemo(() => {
         </Box>
         <Box sx={{ gridColumn: { xs: "span 3", md: "span 1" }, minWidth: 0 }}>
           <SurplusDeficitCard
-            headcount={getEffectiveHeadcount(realTimeData?.headcount, presentCount)}
+            headcount={getEffectiveHeadcount(realTimeData?.headcount)}
             presentCount={presentCount}
             disabled={!currentSessionId}
           />
