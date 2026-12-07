@@ -5,6 +5,7 @@ import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { AuthContext } from "../contexts/AuthContext";
 import { useTaskUpdate } from "../contexts/TaskUpdateContext";
+import { getSpecialTaskLabel, mergeTaskResults } from "../utils/dailyTaskHelpers";
 import {
   Box,
   Button,
@@ -254,6 +255,7 @@ const DT_CSS = `
 .dt-row:hover{background:var(--dt-card-hover)}
 .dt-avatar{width:48px;height:48px;flex-shrink:0;border-radius:50%;background:var(--dt-border);display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600;color:var(--dt-fg);text-transform:uppercase}
 .dt-row-body{min-width:0;flex:1}
+.dt-source-badge{display:inline-flex;align-items:center;margin-bottom:8px;padding:4px 9px;border:1px solid var(--dt-teal);border-radius:999px;color:var(--dt-teal);font-size:11px;font-weight:600;line-height:1;text-transform:uppercase;letter-spacing:.04em}
 .dt-row-name{font-size:18px;font-weight:600;color:var(--dt-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dt-row-sub{margin-top:4px;font-size:14px;color:var(--dt-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dt-row-meta{display:flex;flex-shrink:0;align-items:center;gap:20px;margin-left:auto}
@@ -1939,12 +1941,32 @@ export default function DailyTasks() {
         }
       }
 
-      const res = await authFetch(`${API_URL}/tasks?${params.toString()}`);
+      const specialParams = new URLSearchParams(params);
+      const [res, specialRes] = await Promise.all([
+        authFetch(`${API_URL}/tasks?${params.toString()}`),
+        authFetch(`${API_URL}/tasks/my-special-tasks?${specialParams.toString()}`),
+      ]);
       if (!res.ok) throw new Error("Failed to fetch tasks");
       const data = await res.json();
-      const fetchedTasks = Array.isArray(data) ? data : data.tasks || [];
+      let specialData = { tasks: [] };
+      if (specialRes.ok) {
+        try {
+          specialData = await specialRes.json();
+        } catch (err) {
+          console.error("Failed to parse special tasks response:", err);
+        }
+      } else {
+        console.error(
+          `Failed to fetch special tasks: ${specialRes.status} ${specialRes.statusText}`,
+        );
+      }
 
-      const normalized = fetchedTasks.map((task) => ({
+      const fetchedTasks = Array.isArray(data) ? data : data.tasks || [];
+      const fetchedSpecialTasks = Array.isArray(specialData)
+        ? specialData
+        : specialData.tasks || [];
+
+      const normalized = mergeTaskResults(fetchedTasks, fetchedSpecialTasks).map((task) => ({
         ...task,
         taskKind: task.type === "visit" ? "visit" : "call",
         name: task.name || task.taskName || "Unknown",
@@ -1952,16 +1974,23 @@ export default function DailyTasks() {
         type: task.taskType || task.type || "Unknown",
         taskStage: (task.taskStage || task.status || "open"),
         date: task.followup_date || task.date || task.created_at || new Date().toISOString(),
+        specialTaskLabel: getSpecialTaskLabel(task),
       }));
 
       if (append) {
-        setTasks((prev) => [...prev, ...normalized]);
+        setTasks((prev) => mergeTaskResults(prev, normalized));
       } else {
         setTasks(normalized);
       }
 
-      setHasMore(data.has_more || false);
-      setTotalTasks(data.total || data.total_tasks || normalized.length);
+      setHasMore(Boolean(data.has_more || specialData.has_more));
+      setTotalTasks(
+        Math.max(
+          data.total || data.total_tasks || 0,
+          specialData.total || specialData.total_tasks || 0,
+          normalized.length,
+        ),
+      );
       setPage(pageNum);
     } catch (err) {
       console.error("Error fetching tasks:", err.message);
@@ -2137,6 +2166,9 @@ export default function DailyTasks() {
                 >
                   <div className="dt-avatar">{(task.person || task.name || "?").charAt(0)}</div>
                   <div className="dt-row-body">
+                    {task.specialTaskLabel && (
+                      <span className="dt-source-badge">{task.specialTaskLabel}</span>
+                    )}
                     <div className="dt-row-name">{task.person || "No recipient"}</div>
                     <div className="dt-row-sub">
                       {task.name} <span style={{ margin: "0 6px" }}>•</span> {task.type}

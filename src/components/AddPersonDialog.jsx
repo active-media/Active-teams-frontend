@@ -52,7 +52,11 @@ const mapPerson = (raw) => {
   const email   = (raw.Email   || raw.email   || "").toString().trim();
   const phone   = (raw.Number  || raw.phone   || raw.Phone || "").toString().trim();
   const personId = (raw.person_id || raw.personId || raw.PersonId || raw._id || raw.id || "").toString();
-
+  const leaderPath = Array.isArray(raw.LeaderPath) ? raw.LeaderPath : [];
+  const leaderPath0 = raw["LeaderPath[0]"] || leaderPath[0] || raw.leader1Id || "";
+  const leaderPath1 = raw["LeaderPath[1]"] || leaderPath[1] || raw.leader12Id || "";
+  const leaderPath2 = raw["LeaderPath[2]"] || leaderPath[2] || raw.leader144Id || "";
+ 
   let leader1   = raw["Leader @1"]   || raw["leader @1"]   || raw.leader1   || raw["Leader at 1"]   || "";
   let leader12  = raw["Leader @12"]  || raw["leader @12"]  || raw.leader12  || raw["Leader at 12"]  || "";
   let leader144 = raw["Leader @144"] || raw["leader @144"] || raw.leader144 || raw["Leader at 144"] || "";
@@ -73,6 +77,12 @@ const mapPerson = (raw) => {
     fullNameLower: fullName.toLowerCase(),
     searchText: `${fullName} ${email} ${phone}`.toLowerCase(),
     leader1, leader12, leader144,
+    leader1Id: leaderPath0,
+    leader12Id: leaderPath1,
+    leader144Id: leaderPath2,
+    "LeaderPath[0]": leaderPath0,
+    "LeaderPath[1]": leaderPath1,
+    "LeaderPath[2]": leaderPath2,
   };
 };
 
@@ -522,6 +532,7 @@ export default function AddPersonDialog({
     ["name", "surname", "dob", "address", "email", "number", "gender", "leader1"]
       .every((f) => formData[f]?.toString().trim() !== "");
 
+  console.log("AddPersonDialog: formData", formData, "errors", errors, "isFormValid", isFormValid(), "hasChanges", hasChanges); 
   const handleSaveClick = async () => {
     if (!validate() || isSubmitting) return;
     setIsSubmitting(true);
@@ -551,10 +562,10 @@ export default function AddPersonDialog({
         leader12: formData.leader12,
         leader144: formData.leader144,
       });
-
+      console.log("NEW PERSON PAYLOAD", normalizedLeaders, editingPersonObject);
       const payload = {
         _id: personId,
-        person_id:editingPersonObject.person_id,
+        person_id:editingPersonObject?.person_id,
         invitedBy: formData.invitedBy || "",
         invitedById: formData.invitedById || "",
         name: formData.name, surname: formData.surname,
@@ -578,7 +589,7 @@ export default function AddPersonDialog({
         leaderId: formData.leader1Id || formData.invitedById || "",
         stage: formData.stage || "Win",
       };
-      console.log('editting person',editingPersonObject)
+      console.log('NEW PERSON PAYLOAD', payload,formData);
 
       if (isEdit && personId) {
         const response = await authFetch(`${BASE_URL}/people/${personId}`, { method: "PATCH", body: JSON.stringify(payload) });
@@ -801,6 +812,7 @@ export default function AddPersonDialog({
                 value={formData.invitedBy}
                 onChange={(val, person) => {
                   setFormData((p) => {
+                    console.log("Invited by changed:", val, person);
                     const update = { ...p, invitedBy: val };
                     if (person) {
                       update.invitedById = person._id || "";
@@ -834,6 +846,7 @@ export default function AddPersonDialog({
                       update.leader12Id = uniqueAncestors[1]?.id || "";
                       update.leader144 = uniqueAncestors[2]?.name || "";
                       update.leader144Id = uniqueAncestors[2]?.id || "";
+                      update.invitedById = person.person_id || "";
                     } else {
                       update.invitedById = "";
                       update.leader1 = "";
@@ -866,7 +879,7 @@ export default function AddPersonDialog({
                     label="Leader @1"
                     value={formData.leader1}
                     onChange={(val, person) => {
-                      setFormData((p) => ({ ...p, leader1: val, leader1Id: person?._id || "" }));
+                      setFormData((p) => ({ ...p, leader1: val, leader1Id: person?.person_id || "" }));
                       setErrors((p) => ({ ...p, leader1: "" }));
                     }}
                     disabled={isSubmitting || !canEditLeaders}
@@ -882,7 +895,7 @@ export default function AddPersonDialog({
                     label="Leader @12"
                     value={formData.leader12}
                     onChange={(val, person) =>
-                      setFormData((p) => ({ ...p, leader12: val, leader12Id: person?._id || "" }))
+                      setFormData((p) => ({ ...p, leader12: val, leader12Id: person?.person_id || "" }))
                     }
                     disabled={isSubmitting || !canEditLeaders}
                   />
@@ -891,11 +904,12 @@ export default function AddPersonDialog({
               <Grid item xs={12} sm={4}>
                 <Box sx={{ mb: 1.5 }}>
                   <Typography sx={{ fontFamily: DISPLAY, fontWeight: 800, color: tokens.ink, fontSize: "0.95rem", mb: 0.75 }}>Leader @144</Typography>
-                  <PeopleSearchField
+                  <PeopleSearchField 
                     label="Leader @144"
                     value={formData.leader144}
-                    onChange={(val, person) =>
+                    onChange={(val, person) => {
                       setFormData((p) => ({ ...p, leader144: val, leader144Id: person?._id || "" }))
+                    }
                     }
                     disabled={isSubmitting || !canEditLeaders}
                   />

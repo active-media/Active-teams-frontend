@@ -261,6 +261,46 @@ describe("ServiceCheckIn page actions", () => {
     expect(toast.success).toHaveBeenCalledWith("Amy Ndlovu checked in");
   });
 
+  test("does not overlay a person already returned by person_id", async () => {
+    let checkedIn = false;
+    const routes = makeAuthFetch([
+      { method: "GET", url: "/events/eventsdata", data: { events: [makeEvent()] } },
+      { method: "GET", url: "/cache/people", data: { success: true, cached_data: [amy] } },
+      {
+        method: "GET",
+        url: "/service-checkin/real-time-data",
+        handler: () =>
+          jsonResponse(
+            makeRealtime({
+              present_attendees: checkedIn
+                ? [{ id: "attendee-row-1", person_id: "p1", email: amy.email }]
+                : [],
+              present_count: checkedIn ? 1 : 0,
+            }),
+          ),
+      },
+      {
+        method: "POST",
+        url: "/service-checkin/checkin",
+        handler: () => {
+          checkedIn = true;
+          return jsonResponse({ success: true });
+        },
+      },
+    ]);
+    renderPage(routes);
+
+    await screen.findByText("Amy Ndlovu");
+    fireEvent.click(rowButtons(getRow("Amy Ndlovu"))[2]);
+
+    fireEvent.click(await screen.findByText("Present"));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(within(dialog).getByText("Attendees Present: 1")).toBeInTheDocument();
+    });
+    expect(within(dialog).getAllByText("Amy Ndlovu")).toHaveLength(1);
+  });
+
   test("removing a present person DELETEs /service-checkin/remove and toasts", async () => {
     const routes = routesFor({
       events: [makeEvent()],

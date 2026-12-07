@@ -484,7 +484,7 @@ function ServiceCheckIn() {
       // because of the server's date-bucket ambiguity.
       if (sessionCaptured.current.size > 0) {
         const present = [...(result.present_attendees || [])];
-        const ids = new Set(present.map((a) => getEntryId(a)));
+        const ids = new Set(present.map((a) => a.person_id || getEntryId(a)));
         const added = [];
         sessionCaptured.current.forEach((entry, gid) => {
           if (gid && !ids.has(gid)) added.push(entry);
@@ -990,8 +990,7 @@ function ServiceCheckIn() {
       return {
         ...a,
         ...fp,
-        name: fp.name || a.name || "",
-        surname: fp.surname || a.surname || "",
+        name: fp.full_name || a.name || "",
         email: fp.email || a.email || "",
         phone: fp.phone || fp.number || a.phone || "",
         number: fp.number || fp.phone || a.number || "",
@@ -1003,9 +1002,9 @@ function ServiceCheckIn() {
       };
     });
     const sorted = [...full].sort((a, b) =>
-      `${a.name} ${a.surname}`
+      `${a.full_name}`
         .toLowerCase()
-        .localeCompare(`${b.name} ${b.surname}`.toLowerCase()),
+        .localeCompare(`${b.full_name}`.toLowerCase()),
     );
     if (!modalSearch.trim()) return sorted;
     const terms = modalSearch.toLowerCase().trim().split(/\s+/);
@@ -1098,6 +1097,7 @@ function ServiceCheckIn() {
           "",
         assigned_to: cons.assigned_to || cons.assignedTo || "",
         decision_type: cons.decision_type || cons.consolidation_type || "",
+        created_at: cons.created_at || cons.createdAt || "",  
         notes: cons.notes || "",
       };
     });
@@ -1188,6 +1188,7 @@ function ServiceCheckIn() {
 
   const handleToggleCheckIn = useCallback(async (attendee, presentEntry) => {
     if (!currentSessionId) { toast.error("Please select an event"); return; }
+    console.log("Toggling check-in for attendee:", attendee, "presentEntry:", presentEntry);
 
     const gridId = attendee?.person_id
     if (!gridId) { toast.error("Missing person ID"); return; }
@@ -1225,7 +1226,6 @@ function ServiceCheckIn() {
         const aId = getEntryId(a);
         return a.person_id !== gridId
       });
-      // setPresentCount((prev) => Math.max(0, prev - 1));
       return { ...prevState, present_attendees: filtered, present_count: filtered.length };
     };
 
@@ -1237,7 +1237,6 @@ function ServiceCheckIn() {
       });
       if (already) return base;
       const newPresent = [...(base.present_attendees || []), optimisticEntry];
-      // setPresentCount((prev) => prev + 1);
       return { ...base, present_attendees: newPresent, present_count: newPresent.length };
     };
 
@@ -1266,13 +1265,7 @@ function ServiceCheckIn() {
                 event_id: getEventId(currentSessionId),
                 person_data: {
                   id: gridId,
-                  person_id: gridId,
-                  name: attendee?.name,
-                  fullName,
-                  email: attendee?.email,
-                  phone: attendee?.phone,
-                  number: attendee?.number,
-                  leader12: attendee?.leader12,
+                  ...attendee,
                 },
                 type: "attendee",
               }),
@@ -1301,7 +1294,7 @@ function ServiceCheckIn() {
               body: JSON.stringify({
                 event_id: getEventId(currentSessionId),
                 session_id: currentSessionId,
-                person_id: presentId,
+                person_id: attendee?.person_id,
                 type: "attendee",
               }), 
             },
@@ -1360,7 +1353,9 @@ function ServiceCheckIn() {
       number: person?.number || person?.phone || "",
       invitedBy:person?.invitedBy,
       gender: person?.gender,
+      leader1: person?.leader1 || "",
       leader12: person?.leader12 || "",
+      leader144: person?.leader144 || "",
     };
 
     if (currentlyNew) {
@@ -2504,12 +2499,12 @@ const mainColumns = useMemo(() => {
                         {modalPaginatedAttendees.map((a, idx) => (
                           <TableRow key={a.id || a._id} hover>
                             <TableCell sx={{ px: isSm ? 0.5 : 1 }}>{modalPage * modalRowsPerPage + idx + 1}</TableCell>
-                            <TableCell><Typography variant="body2" fontWeight={600} noWrap sx={{ fontSize: isSm ? "0.75rem" : "0.875rem" }}>{a.name} {a.surname}</Typography></TableCell>
+                            <TableCell><Typography variant="body2" fontWeight={600} noWrap sx={{ fontSize: isSm ? "0.75rem" : "0.875rem" }}>{a.full_name || "—"}</Typography></TableCell>
                             {!isXs && <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.8rem" }}>{a.phone || a.number || "—"}</Typography></TableCell>}
                             {!isSm && <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.8rem" }}>{a.email || "—"}</Typography></TableCell>}
-                            <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader1 || "—"}</Typography></TableCell>
-                            <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader12 || "—"}</Typography></TableCell>
-                            {!isSm && <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader144 || "—"}</Typography></TableCell>}
+                            <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader_at_1 || "—"}</Typography></TableCell>
+                            <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader_at_12 || "—"}</Typography></TableCell>
+                            {!isSm && <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader_at_144 || "—"}</Typography></TableCell>}
                             <TableCell align="center">
                               <Tooltip title="Remove from check-in">
                                 <IconButton color="error" size="small"
@@ -2632,7 +2627,7 @@ const mainColumns = useMemo(() => {
                         {newPeoplePaginatedList.map((a, idx) => (
                           <TableRow key={a.id || a._id} hover onContextMenu={e => handleContextMenu(e, a, "new_person")}>
                             <TableCell>{newPeoplePage * newPeopleRowsPerPage + idx + 1}</TableCell>
-                            <TableCell><Typography variant="body2" fontWeight="medium" noWrap sx={{ fontSize: isSm ? "0.75rem" : "0.875rem" }}>{a.name} {a.surname}</Typography></TableCell>
+                            <TableCell><Typography variant="body2" fontWeight="medium" noWrap sx={{ fontSize: isSm ? "0.75rem" : "0.875rem" }}>{a.full_name || "-"}</Typography></TableCell>
                             {!isXs && <TableCell sx={{ fontSize: "0.8rem" }}>{a.phone || "—"}</TableCell>}
                             {!isSm && <TableCell sx={{ fontSize: "0.8rem" }}>{a.email || "—"}</TableCell>}
                             <TableCell sx={{ fontSize: "0.8rem" }}>{a.gender || "—"}</TableCell>
