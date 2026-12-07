@@ -81,6 +81,18 @@ const safeStr = (v) => {
   return "";
 };
 
+// One place to build the org cache key (replaces every-space, not just the first)
+const orgKeyOf = (u) =>
+  safeStr(u?.org_id || u?.organization || u?.Organization || "")
+    .toLowerCase()
+    .replace(/\s+/g, "-");
+
+const clearGlobalCache = () => {
+  window.globalPeopleCache = null;
+  window.globalCacheTimestamp = null;
+  window.globalPeopleCacheOrg = null;
+};
+
 function getLeadersByLevel(person) {
   if (Array.isArray(person?.leaders) && person.leaders.length > 0) {
     const map = {};
@@ -218,7 +230,7 @@ const StatCardSkeleton = () => (
   </Card>
 );
 
-// ─── Full board skeleton (4 columns × N cards) ───────────────────────────────
+// ─── Full board skeleton ─────────────────────────────────────────────────────
 const BoardSkeleton = ({ cardCount = 4 }) => {
   const theme = useTheme();
   const isSmall = useMediaQuery(theme.breakpoints.down("sm"));
@@ -246,7 +258,6 @@ const BoardSkeleton = ({ cardCount = 4 }) => {
                 : theme.palette.common.white,
           }}
         >
-          {/* Column header skeleton */}
           <Box
             sx={{
               p: 1.5,
@@ -262,7 +273,6 @@ const BoardSkeleton = ({ cardCount = 4 }) => {
             <Skeleton variant="text" width={70} height={22} />
             <Skeleton variant="circular" width={22} height={22} />
           </Box>
-          {/* Card skeletons */}
           <Box sx={{ p: 1 }}>
             {[...Array(cardCount)].map((_, i) => (
               <PersonCardSkeleton key={i} />
@@ -465,6 +475,7 @@ const DragDropBoard = ({
   updatePersonInCache,
   allPeople,
   setAllPeople,
+  onError,
 }) => {
   const theme = useTheme();
   const isSmall = useMediaQuery(theme.breakpoints.down("sm"));
@@ -475,11 +486,8 @@ const DragDropBoard = ({
   const handleDragEnd = async (result) => {
     if (!result.destination) return;
     const { source, destination, draggableId } = result;
-    if (
-      source.droppableId === destination.droppableId &&
-      source.index === destination.index
-    )
-      return;
+    // Columns have no manual ordering, so dropping inside the same column is a no-op
+    if (source.droppableId === destination.droppableId) return;
 
     const newStage = destination.droppableId;
     const originalPerson = allPeople.find(
@@ -487,7 +495,7 @@ const DragDropBoard = ({
     );
     if (!originalPerson) return;
 
-    // Optimistic update — move card instantly in UI
+    // Optimistic update
     setAllPeople((prev) =>
       prev.map((p) =>
         safeStr(p._id) === safeStr(draggableId) ? { ...p, Stage: newStage } : p,
@@ -500,39 +508,33 @@ const DragDropBoard = ({
         body: JSON.stringify({ Stage: newStage }),
         headers: { "Content-Type": "application/json" },
       });
+      if (!response || !response.ok) {
+        let detail = "";
+        try {
+          detail = (await response.json())?.detail || "";
+        } catch {
+          /* ignore */
+        }
+        throw new Error(detail || `Request failed (${response?.status})`);
+      }
       const data = await response.json();
-      const ts = safeStr(data.person?.UpdatedAt || new Date().toISOString());
-
-      // Confirm with server timestamp
-      setAllPeople((prev) =>
-        prev.map((p) =>
-          safeStr(p._id) === safeStr(draggableId)
-            ? { ...p, Stage: newStage, lastUpdated: ts }
-            : p,
-        ),
+      const ts = safeStr(
+        data?.UpdatedAt || data?.person?.UpdatedAt || new Date().toISOString(),
       );
-      if (updatePersonInCache)
-        updatePersonInCache(draggableId, { Stage: newStage, lastUpdated: ts });
-
-      // Keep global window cache in sync
-      window.globalPeopleCache = (window.globalPeopleCache || []).map((p) =>
-        safeStr(p._id) === safeStr(draggableId)
-          ? { ...p, Stage: newStage, lastUpdated: ts }
-          : p,
-      );
+      // updatePersonInCache also keeps window.globalPeopleCache in sync
+      updatePersonInCache(draggableId, { Stage: newStage, lastUpdated: ts });
     } catch (err) {
       console.error("Failed to update Stage:", err.message || err);
-      // Roll back on failure
+      // Roll back
       setAllPeople((prev) =>
         prev.map((p) =>
           safeStr(p._id) === safeStr(draggableId) ? originalPerson : p,
         ),
       );
-      alert(`Failed to update stage: ${err.message || "Unknown error"}`);
+      onError?.(`Failed to update stage: ${err.message || "Unknown error"}`);
     }
   };
 
-  // Show skeletons only when truly empty (no cache, no data at all)
   if (loading && people.length === 0) {
     return <BoardSkeleton cardCount={3} />;
   }
@@ -629,8 +631,7 @@ const DragDropBoard = ({
                           )}
                         </Draggable>
                       ))
-                    ) : // While refreshing in background, show subtle skeletons inside non-empty columns
-                    loading ? (
+                    ) : loading ? (
                       [...Array(2)].map((_, i) => (
                         <PersonCardSkeleton key={i} />
                       ))
@@ -661,15 +662,11 @@ const DragDropBoard = ({
 // ─── PeopleSection ────────────────────────────────────────────────────────────
 export const PeopleSection = () => {
   const theme = useTheme();
+  const isMdUp = useMediaQuery(theme.breakpoints.up("md"));
   const { user, authFetch } = useContext(AuthContext);
   const { userProfile } = useContext(UserContext);
 
-  const currentUserOrg = useMemo(() => {
-    const org = safeStr(
-      user?.org_id || user?.organization || user?.Organization || "",
-    );
-    return org.toLowerCase().replace(" ", "-");
-  }, [user]);
+  const currentUserOrg = useMemo(() => orgKeyOf(user), [user]);
 
   const currentUserName = useMemo(() => {
     if (user?.name && user?.surname)
@@ -679,25 +676,19 @@ export const PeopleSection = () => {
     return "";
   }, [user, userProfile]);
 
-  // ── Initialise from cache immediately so the page is never blank ──────────
   const hasCachedData = !!(
     window.globalPeopleCache &&
     window.globalPeopleCache.length > 0 &&
     window.globalCacheTimestamp &&
     Date.now() - window.globalCacheTimestamp < CACHE_DURATION &&
-    window.globalPeopleCacheOrg ===
-      safeStr(user?.org_id || user?.organization || user?.Organization || "")
-        .toLowerCase()
-        .replace(" ", "-")
+    window.globalPeopleCacheOrg === orgKeyOf(user)
   );
 
   const [personToDelete, setPersonToDelete] = useState(null);
   const [allPeople, setAllPeople] = useState(() =>
     hasCachedData ? window.globalPeopleCache : [],
   );
-  // loading = true only when we have NO data at all to show
   const [loading, setLoading] = useState(!hasCachedData);
-  // backgroundLoading = true when we have cached data but are silently refreshing
   const [backgroundLoading, setBackgroundLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -742,6 +733,23 @@ export const PeopleSection = () => {
   const prevOrgRef = useRef(currentUserOrg);
   const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
 
+  const showError = useCallback(
+    (message) => setSnackbar({ open: true, message, severity: "error" }),
+    [],
+  );
+
+  // Keep the module-level cache in sync with state (instead of assigning it
+  // inside state updaters). Only syncs once a real fetch has stamped the cache.
+  useEffect(() => {
+    if (
+      window.globalCacheTimestamp &&
+      window.globalPeopleCacheOrg === currentUserOrg &&
+      allPeople.length > 0
+    ) {
+      window.globalPeopleCache = allPeople;
+    }
+  }, [allPeople, currentUserOrg]);
+
   // ── Core fetch ─────────────────────────────────────────────────────────────
   const fetchAllPeople = useCallback(
     async (forceRefresh = false) => {
@@ -752,9 +760,7 @@ export const PeopleSection = () => {
         window.globalPeopleCacheOrg &&
         window.globalPeopleCacheOrg !== orgKey
       ) {
-        window.globalPeopleCache = null;
-        window.globalCacheTimestamp = null;
-        window.globalPeopleCacheOrg = null;
+        clearGlobalCache();
       }
 
       if (
@@ -790,18 +796,15 @@ export const PeopleSection = () => {
       isFetchingRef.current = true;
       const generation = ++fetchGenerationRef.current;
 
-      // If we already have data (cached), show it immediately and refresh silently
       if (window.globalPeopleCache && window.globalPeopleCache.length > 0) {
         setAllPeople(window.globalPeopleCache);
         setLoading(false);
         setBackgroundLoading(true);
       } else {
-        // Truly empty — show skeleton
         setLoading(true);
       }
 
       peopleFetchPromiseRef.current = (async () => {
-        // Replace the try block inside peopleFetchPromiseRef.current = (async () => { ... })()
         try {
           const response = await authFetch(`${BACKEND_URL}/cache/people`);
           if (!response || !response.ok)
@@ -821,10 +824,8 @@ export const PeopleSection = () => {
             .map(mapRawPerson)
             .filter(Boolean);
 
-          // ── Cache not complete yet (loading / triggered_load / fallback):
-          // show partial data and keep polling until the backend finishes.
-          // Do NOT cache incomplete results, otherwise the next mount would
-          // treat an empty/partial list as fresh and stop after the loader.
+          // Server cache not complete (loading / stale / triggered): show what we
+          // have and poll. Incomplete data is never written to the local cache.
           if (!data.is_complete) {
             if (mapped.length > 0) {
               setAllPeople(mapped);
@@ -836,7 +837,7 @@ export const PeopleSection = () => {
             }
 
             let latest = mapped;
-            for (let attempt = 0; attempt < 60; attempt++) {
+            for (let attempt = 0; attempt < 90; attempt++) {
               await new Promise((resolve) => setTimeout(resolve, 2000));
               if (generation !== fetchGenerationRef.current) return latest;
               try {
@@ -851,11 +852,11 @@ export const PeopleSection = () => {
 
                 if (generation !== fetchGenerationRef.current) return latest;
 
-                if (pollMapped.length > 0) {
+                if (pollMapped.length > 0 || pollData.is_complete) {
                   latest = pollMapped;
                   setAllPeople(pollMapped);
                   setLoading(false);
-                  setBackgroundLoading(true);
+                  setBackgroundLoading(!pollData.is_complete);
                 }
                 setCacheInfo({
                   source: safeStr(pollData.source),
@@ -873,9 +874,16 @@ export const PeopleSection = () => {
               }
             }
 
+            if (generation === fetchGenerationRef.current) {
+              setSnackbar({
+                open: true,
+                message:
+                  "People are still loading on the server. Press Refresh in a moment.",
+                severity: "warning",
+              });
+            }
             return latest;
           }
-          // ── END NEW ──
 
           window.globalPeopleCache = mapped;
           window.globalCacheTimestamp = Date.now();
@@ -885,11 +893,7 @@ export const PeopleSection = () => {
         } catch (err) {
           console.error("Fetch error:", err);
           if (generation === fetchGenerationRef.current) {
-            setSnackbar({
-              open: true,
-              message: `Failed to load people: ${safeStr(err?.message)}`,
-              severity: "error",
-            });
+            showError(`Failed to load people: ${safeStr(err?.message)}`);
             if (window.globalPeopleCache) {
               setAllPeople(window.globalPeopleCache);
               return window.globalPeopleCache;
@@ -908,7 +912,7 @@ export const PeopleSection = () => {
 
       return await peopleFetchPromiseRef.current;
     },
-    [BACKEND_URL, authFetch, currentUserOrg],
+    [BACKEND_URL, authFetch, currentUserOrg, showError],
   );
 
   // ── Mount effect ───────────────────────────────────────────────────────────
@@ -923,7 +927,6 @@ export const PeopleSection = () => {
       window.globalPeopleCacheOrg === orgKey;
 
     if (cacheValid) {
-      // Show cache instantly, silently refresh if it's getting old
       setAllPeople(window.globalPeopleCache);
       setLoading(false);
       setCacheInfo({ source: "local-cache", org: orgKey });
@@ -941,41 +944,43 @@ export const PeopleSection = () => {
   // ── Org change ─────────────────────────────────────────────────────────────
   useEffect(() => {
     if (prevOrgRef.current !== currentUserOrg) {
+      const hadOrg = !!prevOrgRef.current;
       prevOrgRef.current = currentUserOrg;
-      window.globalPeopleCache = null;
-      window.globalCacheTimestamp = null;
-      window.globalPeopleCacheOrg = null;
-      setAllPeople([]);
+      clearGlobalCache();
+      // First resolve of the user ("" -> real org) shouldn't blank the list
+      if (hadOrg) setAllPeople([]);
       setLoading(true);
       fetchAllPeople(true);
     }
   }, [currentUserOrg, fetchAllPeople]);
 
-  // ── Manual refresh ─────────────────────────────────────────────────────────
-  const refetchPeople = useCallback(async () => {
-    setIsRefreshing(true);
-    window.globalPeopleCache = null;
-    window.globalCacheTimestamp = null;
-    window.globalPeopleCacheOrg = null;
-    isFetchingRef.current = false;
-    peopleFetchPromiseRef.current = null;
-    try {
-      await fetchAllPeople(true);
-      setSnackbar({
-        open: true,
-        message: "People list refreshed.",
-        severity: "success",
-      });
-    } catch {
-      setSnackbar({
-        open: true,
-        message: "Failed to refresh people data",
-        severity: "error",
-      });
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, [fetchAllPeople]);
+  // ── Refresh (button + import) — one implementation ────────────────────────
+  const refreshPeople = useCallback(
+    async ({ silent = false } = {}) => {
+      setIsRefreshing(true);
+      try {
+        const res = await authFetch(`${BACKEND_URL}/cache/people/refresh`, {
+          method: "POST",
+        });
+        if (!res || !res.ok) throw new Error("Refresh failed");
+        clearGlobalCache();
+        isFetchingRef.current = false;
+        peopleFetchPromiseRef.current = null;
+        await fetchAllPeople(true);
+        if (!silent)
+          setSnackbar({
+            open: true,
+            message: "People list refreshed.",
+            severity: "success",
+          });
+      } catch (err) {
+        showError(`Refresh failed: ${safeStr(err?.message)}`);
+      } finally {
+        setIsRefreshing(false);
+      }
+    },
+    [authFetch, BACKEND_URL, fetchAllPeople, showError],
+  );
 
   // ── Search debounce ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -999,12 +1004,13 @@ export const PeopleSection = () => {
     if (!rawQ) return list;
     const lq = rawQ.toLowerCase();
     if (field === "phone") {
+      // Compare the last 9 digits so 082… matches +2782…
       const digits = rawQ.replace(/\D/g, "");
-      return digits
-        ? list.filter((p) =>
-            safeStr(p.phone).replace(/\D/g, "").includes(digits),
-          )
-        : list;
+      if (!digits) return list;
+      const needle = digits.length > 9 ? digits.slice(-9) : digits.replace(/^0/, "");
+      return list.filter((p) =>
+        safeStr(p.phone).replace(/\D/g, "").includes(needle),
+      );
     }
     if (field === "leaders") {
       return list
@@ -1061,14 +1067,15 @@ export const PeopleSection = () => {
     return matches;
   }, []);
 
+  // "Mine": people who have the logged-in user as a leader (whitespace-normalised).
+  // If we don't know who the user is, show nobody rather than silently showing everyone.
   const filterMyPeople = useCallback(
     (list) => {
-      if (!currentUserName) return list;
-      const un = currentUserName.toLowerCase().trim();
+      if (!currentUserName) return [];
+      const norm = (s) => safeStr(s).toLowerCase().replace(/\s+/g, " ").trim();
+      const un = norm(currentUserName);
       return list.filter((p) =>
-        Object.values(p.leaders || {}).some(
-          (n) => safeStr(n).toLowerCase() === un,
-        ),
+        Object.values(p.leaders || {}).some((n) => norm(n) === un),
       );
     },
     [currentUserName],
@@ -1124,10 +1131,10 @@ export const PeopleSection = () => {
     setGridPage(1);
   }, [debouncedSearch, searchField, viewFilter, stageFilter]);
 
-  // ── Cache helpers ──────────────────────────────────────────────────────────
+  // ── Cache helpers (pure updaters; window cache synced by the effect above) ─
   const updatePersonInCache = useCallback((personId, updates) => {
-    setAllPeople((prev) => {
-      const updated = prev.map((person) => {
+    setAllPeople((prev) =>
+      prev.map((person) => {
         if (safeStr(person._id) !== safeStr(personId)) return person;
         const m = { ...person, ...updates };
         m.fullName = `${safeStr(m.name)} ${safeStr(m.surname)}`.trim();
@@ -1137,14 +1144,14 @@ export const PeopleSection = () => {
         m.addressLower = safeStr(m.location).toLowerCase();
         m.leadersCombinedLower = getLeadersCombined(m).toLowerCase();
         return m;
-      });
-      window.globalPeopleCache = updated;
-      return updated;
-    });
+      }),
+    );
   }, []);
 
   const addPersonToCache = useCallback((newPerson) => {
     setAllPeople((prev) => {
+      if (prev.some((x) => safeStr(x._id) === safeStr(newPerson._id)))
+        return prev;
       const p = { ...newPerson };
       p.fullName = `${safeStr(p.name)} ${safeStr(p.surname)}`.trim();
       p.fullNameLower = p.fullName.toLowerCase();
@@ -1152,43 +1159,17 @@ export const PeopleSection = () => {
       p.phoneLower = safeStr(p.phone).toLowerCase();
       p.addressLower = safeStr(p.location).toLowerCase();
       p.leadersCombinedLower = getLeadersCombined(p).toLowerCase();
-      const updated = [...prev, p];
-      window.globalPeopleCache = updated;
-      return updated;
+      return [...prev, p];
     });
   }, []);
 
   const removePersonFromCache = useCallback((personId) => {
-    setAllPeople((prev) => {
-      const updated = prev.filter((p) => safeStr(p._id) !== safeStr(personId));
-      window.globalPeopleCache = updated;
-      return updated;
-    });
+    setAllPeople((prev) =>
+      prev.filter((p) => safeStr(p._id) !== safeStr(personId)),
+    );
   }, []);
 
   // ── Handlers ───────────────────────────────────────────────────────────────
-  const handleRefresh = useCallback(async () => {
-  setIsRefreshing(true);
-  try {
-    const res = await authFetch(`${BACKEND_URL}/cache/people/refresh`, { method: "POST" });
-    if (!res.ok) throw new Error("Refresh failed");
-    
-    // Clear local cache so next fetch goes to server
-    window.globalPeopleCache = null;
-    window.globalCacheTimestamp = null;
-    window.globalPeopleCacheOrg = null;
-    isFetchingRef.current = false;
-    peopleFetchPromiseRef.current = null;
-
-    await fetchAllPeople(true);
-    setSnackbar({ open: true, message: "People list refreshed.", severity: "success" });
-  } catch (err) {
-    setSnackbar({ open: true, message: `Refresh failed: ${safeStr(err?.message)}`, severity: "error" });
-  } finally {
-    setIsRefreshing(false);
-  }
-}, [authFetch, BACKEND_URL, fetchAllPeople]);
-
   const handleViewFilterChange = (e, v) => {
     if (v !== null) setViewFilter(v);
   };
@@ -1229,6 +1210,7 @@ export const PeopleSection = () => {
     setPersonToDelete(
       allPeople.find((p) => safeStr(p._id) === safeStr(personId)),
     );
+
   const handleConfirmDelete = async () => {
     if (!personToDelete) return;
     try {
@@ -1237,97 +1219,102 @@ export const PeopleSection = () => {
         { method: "DELETE" },
       );
       if (!res.ok) {
-        const e = await res.json();
+        const e = await res.json().catch(() => ({}));
         throw new Error(e.detail || "Delete failed");
       }
+      // Server cache is updated in place by the DELETE endpoint.
       removePersonFromCache(personToDelete._id);
-      
-      window.globalPeopleCache = null;
-      window.globalCacheTimestamp = null;
-      window.globalPeopleCacheOrg = null;
-      
-      authFetch(`${BACKEND_URL}/cache/people/refresh`, {
-        method: "POST",
-      }).catch(() => {});
-
       setSnackbar({
         open: true,
         message: "Person deleted successfully",
         severity: "success",
       });
     } catch (err) {
-      setSnackbar({
-        open: true,
-        message: safeStr(err.message) || "Delete failed",
-        severity: "error",
-      });
+      showError(safeStr(err.message) || "Delete failed");
     } finally {
       setPersonToDelete(null);
     }
   };
 
   const handleSaveFromDialog = useCallback(
-  async (savedPerson) => {
-    // Read leaders from the normalized fields the dialog returns
-    const leader1   = savedPerson.leader1   || savedPerson["Leader @1"]   || "";
-    const leader12  = savedPerson.leader12  || savedPerson["Leader @12"]  || "";
-    const leader144 = savedPerson.leader144 || savedPerson["Leader @144"] || "";
+    async (savedPerson) => {
+      const leader1 = savedPerson.leader1 || savedPerson["Leader @1"] || "";
+      const leader12 = savedPerson.leader12 || savedPerson["Leader @12"] || "";
+      const leader144 =
+        savedPerson.leader144 || savedPerson["Leader @144"] || "";
+      const leader1728 =
+        savedPerson.leader1728 || savedPerson["Leader @1728"] || "";
 
-    const leadersMap = { leader1, leader12, leader144 };
+      const leadersMap = {};
+      if (leader1) leadersMap.leader1 = leader1;
+      if (leader12) leadersMap.leader12 = leader12;
+      if (leader144) leadersMap.leader144 = leader144;
+      if (leader1728) leadersMap.leader1728 = leader1728;
 
-    // Build leadersRaw in the array shape extractLeaders() expects
-    const leadersRaw = [
-      leader1   ? { level: 1,   name: leader1   } : null,
-      leader12  ? { level: 12,  name: leader12  } : null,
-      leader144 ? { level: 144, name: leader144 } : null,
-    ].filter(Boolean);
+      const leadersRaw = [
+        leader1 ? { level: 1, name: leader1 } : null,
+        leader12 ? { level: 12, name: leader12 } : null,
+        leader144 ? { level: 144, name: leader144 } : null,
+        leader1728 ? { level: 1728, name: leader1728 } : null,
+      ].filter(Boolean);
 
-    const mappedPerson = {
-      _id:      safeStr(savedPerson._id || editingPerson?._id),
-      name:     safeStr(savedPerson.name),
-      surname:  safeStr(savedPerson.surname),
-      gender:   safeStr(savedPerson.gender),
-      dob:      safeStr(savedPerson.birthday || savedPerson.dob),
-      location: safeStr(savedPerson.address),   // ← store as location to match mapRawPerson
-      address:  safeStr(savedPerson.address),   // ← also keep address so dialog can read it on re-edit
-      email:    safeStr(savedPerson.email),
-      phone:    safeStr(savedPerson.number || savedPerson.phone),
-      Stage:    safeStr(savedPerson.stage || savedPerson.Stage) || "Win",
-      lastUpdated: new Date().toISOString(),
-      invitedBy: safeStr(savedPerson.invitedBy),
-      ...leadersMap,
-      leaders:  leadersMap,
-      leadersRaw,
-      leadersCombinedLower: Object.values(leadersMap).join(" ").toLowerCase(),
-      fullName: `${safeStr(savedPerson.name)} ${safeStr(savedPerson.surname)}`.trim(),
-      fullNameLower: `${safeStr(savedPerson.name)} ${safeStr(savedPerson.surname)}`.trim().toLowerCase(),
-      emailLower:   safeStr(savedPerson.email).toLowerCase(),
-      phoneLower:   safeStr(savedPerson.number || savedPerson.phone).toLowerCase(),
-      addressLower: safeStr(savedPerson.address).toLowerCase(),
-    };
+      const fullName =
+        `${safeStr(savedPerson.name)} ${safeStr(savedPerson.surname)}`.trim();
 
-    if (editingPerson) {
-      updatePersonInCache(editingPerson._id, mappedPerson);
-      setSnackbar({ open: true, message: "Person updated successfully", severity: "success" });
-    } else {
-      setSnackbar({ open: true, message: "Person added — refreshing list…", severity: "info" });
-      try {
-        await authFetch(`${BACKEND_URL}/cache/people/refresh`, { method: "POST" });
-      } catch { /* non-critical */ }
-      window.globalPeopleCache = null;
-      window.globalCacheTimestamp = null;
-      window.globalPeopleCacheOrg = null;
-      try {
-        await fetchAllPeople(true);
-        setSnackbar({ open: true, message: "Person added successfully", severity: "success" });
-      } catch {
-        addPersonToCache(mappedPerson);
-        setSnackbar({ open: true, message: "Person added (refresh if needed)", severity: "warning" });
+      const mappedPerson = {
+        _id: safeStr(savedPerson._id || editingPerson?._id),
+        name: safeStr(savedPerson.name),
+        surname: safeStr(savedPerson.surname),
+        gender: safeStr(savedPerson.gender),
+        dob: safeStr(savedPerson.birthday || savedPerson.dob),
+        location: safeStr(savedPerson.address),
+        address: safeStr(savedPerson.address),
+        email: safeStr(savedPerson.email),
+        phone: safeStr(savedPerson.number || savedPerson.phone),
+        Stage: safeStr(savedPerson.stage || savedPerson.Stage) || "Win",
+        lastUpdated: new Date().toISOString(),
+        invitedBy: safeStr(savedPerson.invitedBy),
+        ...leadersMap,
+        leaders: leadersMap,
+        leadersRaw,
+        leadersCombinedLower: Object.values(leadersMap).join(" ").toLowerCase(),
+        fullName,
+        fullNameLower: fullName.toLowerCase(),
+        emailLower: safeStr(savedPerson.email).toLowerCase(),
+        phoneLower: safeStr(savedPerson.number || savedPerson.phone).toLowerCase(),
+        addressLower: safeStr(savedPerson.address).toLowerCase(),
+      };
+
+      if (editingPerson) {
+        updatePersonInCache(editingPerson._id, mappedPerson);
+        setSnackbar({
+          open: true,
+          message: "Person updated successfully",
+          severity: "success",
+        });
+      } else {
+        // The POST endpoint already inserted the person into the server cache,
+        // so a plain refetch returns the new list.
+        clearGlobalCache();
+        const list = await fetchAllPeople(true);
+        const present =
+          mappedPerson._id &&
+          (list || []).some((p) => safeStr(p._id) === mappedPerson._id);
+        if (!present && mappedPerson._id) addPersonToCache(mappedPerson);
+        setSnackbar({
+          open: true,
+          message: "Person added successfully",
+          severity: "success",
+        });
       }
-    }
-  },
-  [editingPerson, updatePersonInCache, addPersonToCache, fetchAllPeople, authFetch, BACKEND_URL],
-);
+    },
+    [
+      editingPerson,
+      updatePersonInCache,
+      addPersonToCache,
+      fetchAllPeople,
+    ],
+  );
 
   const handleCloseDialog = () => {
     setIsModalOpen(false);
@@ -1350,43 +1337,12 @@ export const PeopleSection = () => {
 
   const isSearchingNow = debouncedSearch.trim().length > 0;
 
-  // ── Stat card definitions ──────────────────────────────────────────────────
   const statCards = [
-    {
-      id: "all",
-      label: "Total People",
-      value: stageCounts.total,
-      icon: <PeopleIcon />,
-      color: "#2196f3",
-    },
-    {
-      id: "Win",
-      label: "Win",
-      value: stageCounts.Win,
-      icon: <WinIcon />,
-      color: "#4caf50",
-    },
-    {
-      id: "Consolidate",
-      label: "Consolidate",
-      value: stageCounts.Consolidate,
-      icon: <ConsolidateIcon />,
-      color: "#ff9800",
-    },
-    {
-      id: "Disciple",
-      label: "Disciple",
-      value: stageCounts.Disciple,
-      icon: <DiscipleIcon />,
-      color: "#9c27b0",
-    },
-    {
-      id: "Send",
-      label: "Send",
-      value: stageCounts.Send,
-      icon: <SendIcon />,
-      color: "#f44336",
-    },
+    { id: "all", label: "Total People", value: stageCounts.total, icon: <PeopleIcon />, color: "#2196f3" },
+    { id: "Win", label: "Win", value: stageCounts.Win, icon: <WinIcon />, color: "#4caf50" },
+    { id: "Consolidate", label: "Consolidate", value: stageCounts.Consolidate, icon: <ConsolidateIcon />, color: "#ff9800" },
+    { id: "Disciple", label: "Disciple", value: stageCounts.Disciple, icon: <DiscipleIcon />, color: "#9c27b0" },
+    { id: "Send", label: "Send", value: stageCounts.Send, icon: <SendIcon />, color: "#f44336" },
   ];
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -1401,19 +1357,15 @@ export const PeopleSection = () => {
         pb: 4,
       }}
     >
-      {/* Thin top bar: shown during silent background refresh, not blocking skeletons */}
       {backgroundLoading && !loading && (
         <LinearProgress
           sx={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 9999 }}
         />
       )}
 
-      {/* ── Stat cards (skeleton or real) ────────────────────────────────── */}
+      {/* Stat cards */}
       <Box sx={{ maxWidth: "1400px", margin: "0 auto", width: "100%", mb: 3 }}>
-        <Grid
-          container
-          spacing={window.innerWidth >= theme.breakpoints.values.md ? 3 : 2}
-        >
+        <Grid container spacing={isMdUp ? 3 : 2}>
           {statCards.map((stat) => (
             <Grid item xs={6} sm={4} md={2.4} key={stat.id}>
               {loading ? (
@@ -1484,7 +1436,7 @@ export const PeopleSection = () => {
         </Grid>
       </Box>
 
-      {/* ── Header row ───────────────────────────────────────────────────── */}
+      {/* Header row */}
       <Box
         sx={{
           display: "flex",
@@ -1498,12 +1450,7 @@ export const PeopleSection = () => {
           {loading ? (
             <>
               <Skeleton variant="text" width={180} height={28} />
-              <Skeleton
-                variant="text"
-                width={240}
-                height={18}
-                sx={{ mt: 0.5 }}
-              />
+              <Skeleton variant="text" width={240} height={18} sx={{ mt: 0.5 }} />
             </>
           ) : (
             <>
@@ -1598,7 +1545,7 @@ export const PeopleSection = () => {
               <Button
                 variant="outlined"
                 size="small"
-                onClick={handleRefresh}
+                onClick={() => refreshPeople()}
                 disabled={loading || isRefreshing}
               >
                 {isRefreshing ? "Loading..." : "Refresh"}
@@ -1608,7 +1555,7 @@ export const PeopleSection = () => {
         </Box>
       </Box>
 
-      {/* ── Search row ───────────────────────────────────────────────────── */}
+      {/* Search row */}
       <Box sx={{ display: "flex", gap: 2, mb: 2, px: 1 }}>
         {loading ? (
           <>
@@ -1652,7 +1599,7 @@ export const PeopleSection = () => {
         )}
       </Box>
 
-      {/* ── Board / list ─────────────────────────────────────────────────── */}
+      {/* Board / list */}
       <Box sx={{ position: "relative" }}>
         {viewMode === "grid" ? (
           <>
@@ -1664,6 +1611,7 @@ export const PeopleSection = () => {
               updatePersonInCache={updatePersonInCache}
               allPeople={allPeople}
               setAllPeople={setAllPeople}
+              onError={showError}
             />
             {!isSearchingNow && totalPages > 1 && (
               <Box sx={{ display: "flex", justifyContent: "center", mt: 3 }}>
@@ -1723,7 +1671,7 @@ export const PeopleSection = () => {
       </Box>
 
       <PeopleImportFAB
-        onImportComplete={refetchPeople}
+        onImportComplete={() => refreshPeople({ silent: true })}
         authFetch={authFetch}
         themeMode={theme.palette.mode}
       />
