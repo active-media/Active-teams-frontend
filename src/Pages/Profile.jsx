@@ -10,6 +10,7 @@ import { UserContext } from "../contexts/UserContext.jsx";
 import { AuthContext, supabase } from "../contexts/AuthContext.jsx";
 import { CameraAlt, ExpandMore } from "@mui/icons-material";
 import { isPasswordValid, PasswordRequirements } from "../components/PasswordField";
+import { API_BASE } from "../api/config.js";
 
 /* Add to index.html for the new look (falls back to system fonts if skipped):
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet"> */
@@ -23,25 +24,14 @@ const carouselTexts = [
   { text: "Amen.", color: "#2e7d32" },
 ];
 
-const BACKEND_URL = `${import.meta.env.VITE_BACKEND_URL}`;
-const getToken = () =>
-  localStorage.getItem("access_token") || localStorage.getItem("token") || localStorage.getItem("accessToken");
-
-function getUserId() {
-  const token = getToken();
-  if (!token) throw new Error("No authentication token found");
-  let userId = null;
-  try {
-    const payload = JSON.parse(atob(token.split(".")[1]));
-    userId = payload.user_id || payload.sub || payload.id;
-    if (userId) localStorage.setItem("userId", userId);
-  } catch (e) {
-    console.error("Failed to decode token:", e);
-  }
-  userId = userId || localStorage.getItem("userId");
-  if (!userId) throw new Error("User ID not found");
-  return userId;
-}
+const PROFILE_FIELD_MAP = {
+  name: "name",
+  surname: "surname",
+  dob: "date_of_birth",
+  address: "home_address",
+  phone: "phone_number",
+  gender: "gender",
+};
 
 // One request helper for all three authenticated API calls.
 async function apiRequest(path, { method, body, isForm }, authFetch) {
@@ -49,7 +39,7 @@ async function apiRequest(path, { method, body, isForm }, authFetch) {
 
   const headers = isForm ? {} : { "Content-Type": "application/json" };
   const init = { method, body: isForm ? body : JSON.stringify(body), headers };
-  const response = await authFetch(`${BACKEND_URL}${path}`, init);
+  const response = await authFetch(`${API_BASE}${path}`, init);
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
     throw new Error(err.detail || err.message || `HTTP ${response.status}`);
@@ -57,18 +47,22 @@ async function apiRequest(path, { method, body, isForm }, authFetch) {
   return response.json();
 }
 
-const updateUserProfile = (data, authFetch) =>
-  apiRequest(`/profile/${getUserId()}`, { method: "PUT", body: data }, authFetch);
+const requireUserId = (userId) => {
+  if (!userId) throw new Error("User ID is unavailable");
+  return encodeURIComponent(String(userId));
+};
 
-const updatePassword = (currentPassword, newPassword, authFetch) =>
-  apiRequest(`/users/${getUserId()}/password`, { method: "PUT", body: { currentPassword, newPassword } }, authFetch);
+const updateUserProfile = (userId, data, authFetch) =>
+  apiRequest(`/profile/${requireUserId(userId)}`, { method: "PUT", body: data }, authFetch);
 
-async function uploadAvatarFromDataUrl(dataUrl, authFetch) {
-  const userId = getUserId();
+const updatePassword = (userId, currentPassword, newPassword, authFetch) =>
+  apiRequest(`/users/${requireUserId(userId)}/password`, { method: "PUT", body: { currentPassword, newPassword } }, authFetch);
+
+async function uploadAvatarFromDataUrl(userId, dataUrl, authFetch) {
   const blob = await (await fetch(dataUrl)).blob();
   const form = new FormData();
   form.append("avatar", blob, "avatar.png");
-  return apiRequest(`/users/${userId}/avatar`, { method: "POST", body: form, isForm: true }, authFetch);
+  return apiRequest(`/users/${requireUserId(userId)}/avatar`, { method: "POST", body: form, isForm: true }, authFetch);
 }
 
 const emptyForm = {
@@ -247,13 +241,13 @@ export default function Profile() {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const { userProfile, setUserProfile, setProfilePic, profilePic } = useContext(UserContext);
-  const { user, authFetch, updateProfilePicture } = useContext(AuthContext);
+  const { user, authFetch } = useContext(AuthContext);
   const mongoUserId = userProfile?._id || user?._id;
 
   const [loggedInUserRole, setLoggedInUserRole] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("userProfile") || "{}").role || "user";
-    } catch (e) {
+    } catch {
       return "user";
     }
   });
@@ -274,7 +268,6 @@ export default function Profile() {
   const [form, setForm] = useState(emptyForm);
   const [invitedByDisplay, setInvitedByDisplay] = useState("");
   const [originalForm, setOriginalForm] = useState(emptyForm);
-  const [hasUserEditedForm, setHasUserEditedForm] = useState(false);
   const [showPassword, setShowPassword] = useState({ current: false, new: false, confirm: false });
   const [errors, setErrors] = useState({});
   const [snackbar, setSnackbar] = useState({ open: false, message: "", severity: "success" });
@@ -288,8 +281,9 @@ export default function Profile() {
   const pageBg = isDark ? "#0d0d14" : "#f3f2f7";
 
   const canEditProfile = useMemo(() => {
-    const roles = String(loggedInUserRole || "").toLowerCase().split(/[/,\s|]+/).filter(Boolean);
-    return roles.includes("admin") || roles.includes("leader");
+    const roles = String(loggedInUserRole || "").toLowerCase()
+      .split(/[,|]+/).flatMap((role) => role.split("/")).map((role) => role.trim()).filter(Boolean);
+    return roles.includes("admin") || roles.some((role) => role === "leader" || getLeaderLevelFromRole(role) !== null);
   }, [loggedInUserRole]);
 
   const roleLabel = useMemo(() => {
@@ -305,7 +299,7 @@ export default function Profile() {
     return () => clearInterval(t);
   }, []);
 
-  const updateFormWithProfile = useCallback((profile) => {
+  const updateFormWithProfile = useCallback((profile, passwordValues = {}) => {
     const orgValue = profile?.organization || profile?.Organization || "";
     const data = {
       name: profile?.name || "",
@@ -317,7 +311,9 @@ export default function Profile() {
       invitedBy: profile?.invited_by || "",
       gender: normalizeGender(profile?.gender || ""),
       organization: orgValue,
-      currentPassword: "", newPassword: "", confirmPassword: "",
+      currentPassword: passwordValues.currentPassword || "",
+      newPassword: passwordValues.newPassword || "",
+      confirmPassword: passwordValues.confirmPassword || "",
     };
 
     const leaderEntries = getLeaderEntries(profile?.leaders);
@@ -361,7 +357,7 @@ export default function Profile() {
 
     setForm(data);
     setOriginalForm(data);
-    setHasUserEditedForm(false);
+    return data;
   }, [loggedInUserRole]);
 
   useEffect(() => {
@@ -377,7 +373,7 @@ export default function Profile() {
         setLoadingProfile(true);
 
         const response = await authFetch(
-          `${BACKEND_URL}/profile/${encodeURIComponent(String(mongoUserId))}`,
+          `${API_BASE}/profile/${encodeURIComponent(String(mongoUserId))}`,
           {},
           { retryOnUnauthorized: false },
         );
@@ -429,25 +425,28 @@ export default function Profile() {
     return () => { profileEffectActive.current = false; };
   }, [authFetch, mongoUserId, setUserProfile, setProfilePic, updateFormWithProfile]);
 
-  const profileChanged = useMemo(
-    () => Object.keys(form).some((k) => !PASSWORD_KEYS.includes(k) && form[k] !== originalForm[k]),
+  const changedProfileFields = useMemo(
+    () => Object.keys(PROFILE_FIELD_MAP).filter((key) => form[key] !== originalForm[key]),
     [form, originalForm]
   );
+  const profileChanged = changedProfileFields.length > 0;
   const passwordTouched = PASSWORD_KEYS.some((k) => form[k] !== "");
-  const hasChanges = hasUserEditedForm && (profileChanged || passwordTouched);
+  const hasChanges = profileChanged || passwordTouched;
 
   const validate = () => {
     const n = {};
-    if (canEditProfile) {
-      if (!form.name.trim()) n.name = "Enter your name";
-      if (!form.surname.trim()) n.surname = "Enter your surname";
+    const changed = new Set(changedProfileFields);
+    if (canEditProfile && changed.has("name") && !form.name.trim()) {
+      n.name = "Enter your name";
     }
-    if (!form.email.trim()) n.email = "Enter your email address";
-    else if (!/\S+@\S+\.\S+/.test(form.email)) n.email = "Enter a valid email address";
+    if (canEditProfile && changed.has("surname") && !form.surname.trim()) {
+      n.surname = "Enter your surname";
+    }
+    if (changed.has("dob") && form.dob && canEditProfile && new Date(form.dob) > new Date()) {
+      n.dob = "Date of birth can't be in the future";
+    }
 
-    if (form.dob && canEditProfile && new Date(form.dob) > new Date()) n.dob = "Date of birth can't be in the future";
-
-    if (form.phone.trim()) {
+    if (changed.has("phone") && form.phone.trim()) {
       const cleaned = form.phone.replace(/\D/g, "");
       if (!/\d/.test(form.phone)) n.phone = "Phone number should contain numbers";
       else if (cleaned.length < 7) n.phone = "Phone number looks too short";
@@ -456,6 +455,7 @@ export default function Profile() {
 
     if (passwordTouched) {
       if (!form.currentPassword.trim()) n.currentPassword = "Enter your current password";
+      if (!form.newPassword) n.newPassword = "Enter a new password";
       if (form.newPassword && !isPasswordValid(form.newPassword)) n.newPassword = "Password does not meet all requirements";
       if (form.newPassword !== form.confirmPassword) n.confirmPassword = "Passwords don't match";
       if (form.newPassword && !form.confirmPassword) n.confirmPassword = "Confirm your new password";
@@ -466,7 +466,6 @@ export default function Profile() {
   };
 
   const handleChange = (field) => (e) => {
-    setHasUserEditedForm(true);
     let value = e.target.value;
     if (field === "phone") {
       value = value.replace(/\D/g, "");
@@ -479,7 +478,6 @@ export default function Profile() {
   const handleCancel = () => {
     setForm({ ...originalForm });
     setErrors({});
-    setHasUserEditedForm(false);
   };
 
   const handleSubmit = async (e) => {
@@ -489,29 +487,35 @@ export default function Profile() {
     const wantsPassword = form.newPassword && form.confirmPassword && form.currentPassword;
     let profileUpdated = false;
     let passwordUpdated = false;
+    let savedProfileForm = null;
 
     try {
       if (profileChanged) {
-        const profileData = {
-          name: form.name, surname: form.surname, date_of_birth: form.dob, email: form.email,
-          home_address: form.address, phone_number: form.phone, invited_by: form.invitedBy,
-          gender: form.gender, organization: form.organization,
-        };
+        const profileData = Object.fromEntries(
+          changedProfileFields.map((key) => [PROFILE_FIELD_MAP[key], form[key]])
+        );
         try {
-          await updateUserProfile(profileData, authFetch);
+          const savedProfile = await updateUserProfile(mongoUserId, profileData, authFetch);
+          const avatar = savedProfile.profile_picture || userProfile?.profile_picture || getDefaultAvatar(savedProfile.gender);
+          const canonicalProfile = {
+            ...userProfile,
+            ...savedProfile,
+            profile_picture: avatar,
+            avatarUrl: avatar,
+            profilePicUrl: avatar,
+          };
+          if (setUserProfile) setUserProfile(canonicalProfile);
+          savedProfileForm = updateFormWithProfile(canonicalProfile, form);
         } catch (err) {
           setSnackbar({ open: true, message: `Profile update failed: ${err.message}`, severity: "error" });
           return;
         }
-        const updatedProfile = { ...userProfile, ...profileData };
-        if (setUserProfile) setUserProfile(updatedProfile);
-        localStorage.setItem("userProfile", JSON.stringify(updatedProfile));
         profileUpdated = true;
       }
 
       if (wantsPassword) {
         try {
-          await updatePassword(form.currentPassword, form.newPassword, authFetch);
+          await updatePassword(mongoUserId, form.currentPassword, form.newPassword, authFetch);
           passwordUpdated = true;
         } catch (err) {
           setSnackbar({ open: true, message: `Password change failed: ${err.message}`, severity: "error" });
@@ -519,10 +523,14 @@ export default function Profile() {
         }
       }
 
-      const cleared = { ...form, currentPassword: "", newPassword: "", confirmPassword: "" };
+      const cleared = {
+        ...(savedProfileForm || form),
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      };
       setForm(cleared);
       setOriginalForm(cleared);
-      setHasUserEditedForm(false);
 
       const message =
         profileUpdated && passwordUpdated ? "Profile and password updated"
@@ -552,26 +560,19 @@ export default function Profile() {
     try {
       const croppedImage = await getCroppedImg(croppingSrc, croppedAreaPixels);
       try {
-        const res = await uploadAvatarFromDataUrl(croppedImage, authFetch);
+        const res = await uploadAvatarFromDataUrl(mongoUserId, croppedImage, authFetch);
         const url = res?.avatarUrl || res?.profile_picture || res?.profilePicUrl;
         if (url) {
           if (setProfilePic) setProfilePic(url);
           const updatedProfile = { ...userProfile, profile_picture: url, avatarUrl: url, profilePicUrl: url };
           if (setUserProfile) setUserProfile(updatedProfile);
-          if (updateProfilePicture) updateProfilePicture(url);
-          localStorage.setItem("userProfile", JSON.stringify(updatedProfile));
           setSnackbar({ open: true, message: "Profile picture updated", severity: "success" });
         } else {
-          if (setProfilePic) setProfilePic(croppedImage);
-          localStorage.setItem("profilePic", croppedImage);
-          setSnackbar({ open: true, message: "Profile picture saved on this device only", severity: "info" });
+          throw new Error("Avatar upload completed without a saved URL");
         }
       } catch (uploadError) {
         console.error("Avatar upload failed:", uploadError);
-        if (setProfilePic) setProfilePic(croppedImage);
-        if (updateProfilePicture) updateProfilePicture(croppedImage);
-        localStorage.setItem("profilePic", croppedImage);
-        setSnackbar({ open: true, message: "Upload failed. Picture saved on this device only", severity: "warning" });
+        setSnackbar({ open: true, message: `Avatar upload failed: ${uploadError.message}`, severity: "error" });
       }
       setCroppingOpen(false);
     } catch (err) {
@@ -783,8 +784,8 @@ export default function Profile() {
             sx={{ mb: 2, borderRadius: "12px", fontFamily: BODY }}
           >
             {canEditProfile
-              ? `You have ${roleLabel} privileges and can edit every field on this page.`
-              : "Your details are managed by church administrators. You can update your email, phone number and password."}
+              ? `You have ${roleLabel} privileges and can edit your personal details. Email and church assignments are managed separately.`
+              : "Your details are managed by church administrators. You can update your phone number, home address and password."}
           </Alert>
 
           {section("About you", "Your name, birthday and gender.",
@@ -806,16 +807,19 @@ export default function Profile() {
 
           {section("Contact", "How the church reaches you.",
             <Grid container spacing={2}>
-              {field("Email address", "email", { type: "email" })}
+              {field("Email address", "email", { type: "email", disabled: true })}
               {field("Phone number", "phone", { slotProps: { htmlInput: { inputMode: "numeric", pattern: "[0-9]*" } } })}
-              {field("Home address", "address", { locked: true, size: { xs: 12 } })}
+              {field("Home address", "address", { size: { xs: 12 } })}
             </Grid>
           )}
 
           {section("Church", "Where you belong and who invited you.",
             <Grid container spacing={2}>
-              {field("Organization / church", "organization", { locked: true, placeholder: "Your church or organization" })}
-              {field("Invited by", "invitedBy", { locked: true, displayValue: invitedByDisplay })}
+              {field("Organization / church", "organization", { disabled: true, placeholder: "Your church or organization" })}
+              {field("Invited by", "invitedBy", {
+                disabled: true,
+                displayValue: form.invitedBy === originalForm.invitedBy ? invitedByDisplay : undefined,
+              })}
             </Grid>
           )}
 
