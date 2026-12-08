@@ -1,16 +1,17 @@
 ﻿import { useCallback, useContext, useEffect, useState } from "react";
-import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
+import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import PauseCircleOutlineIcon from "@mui/icons-material/PauseCircleOutline";
 import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
 import { AuthContext } from "../contexts/AuthContext";
+import { API_BASE } from "../api/config";
 import { createSchedule, deleteSchedule, getCatalog, getSchedules, updateSchedule } from "../api/reportingApi";
 import { SCHEDULE_FORMATS, SCHEDULE_FREQUENCIES, WEEKDAYS, getReportTitle } from "../features/reporting/constants";
 import { ReportErrorState } from "../features/reporting/components/ReportStates";
 
-const emptyForm = { report_type: "", frequency: "weekly", weekday: "monday", day_of_month: 1, time: "07:00", format: "pdf", recipients: "" };
+const emptyForm = { report_type: "", frequency: "weekly", weekday: "monday", day_of_month: 1, time: "07:00", format: "pdf", recipients: "", selectedUser: null };
 const titleCase = (value = "") => value.charAt(0).toUpperCase() + value.slice(1);
 
 function scheduleSummary(schedule) {
@@ -30,6 +31,9 @@ export default function ScheduledReports() {
   const [form, setForm] = useState(emptyForm);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [users, setUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,6 +51,38 @@ export default function ScheduledReports() {
 
   useEffect(() => { load(); }, [load]);
 
+  useEffect(() => {
+    let active = true;
+    const fetchUsers = async () => {
+      setUsersLoading(true);
+      setUsersError("");
+      try {
+        const url = `${API_BASE}/admin/users?skip=0&limit=500`;
+        const res = await authFetch(url, { method: "GET", headers: { "Content-Type": "application/json" } });
+        if (!res.ok) throw new Error(`Users fetch failed: ${res.status}`);
+        const data = await res.json();
+        if (!Array.isArray(data?.users)) throw new Error("Users response did not contain a users list");
+        const transformed = data.users.filter((user) => user?.email).map((u) => ({
+          id: u.id || u._id,
+          name: u.name && u.surname ? `${u.name} ${u.surname}`.trim() : u.name || u.surname || 'Unknown',
+          email: u.email || '',
+          role: u.role || 'Unknown',
+        }));
+        if (active) setUsers(transformed);
+      } catch (err) {
+        console.error("Failed to fetch users:", err);
+        if (active) {
+          setUsers([]);
+          setUsersError("Unable to load users. Check your connection or permissions and try again.");
+        }
+      } finally {
+        if (active) setUsersLoading(false);
+      }
+    };
+    fetchUsers();
+    return () => { active = false; };
+  }, [authFetch]);
+
   const createNew = () => {
     setEditingId(null);
     setForm(emptyForm);
@@ -55,6 +91,12 @@ export default function ScheduledReports() {
   };
 
   const edit = (schedule) => {
+    // Find the user that matches any of the schedule's recipient emails
+    let selectedUser = null;
+    if (schedule.recipients && schedule.recipients.length > 0) {
+      const firstEmail = schedule.recipients[0].email || schedule.recipients[0];
+      selectedUser = users.find(u => u.email === firstEmail) || null;
+    }
     setEditingId(schedule.id);
     setForm({
       report_type: schedule.report_type,
@@ -63,19 +105,25 @@ export default function ScheduledReports() {
       day_of_month: schedule.day_of_month || 1,
       time: schedule.time || "07:00",
       format: schedule.format,
-      recipients: (schedule.recipients || []).join(", "),
+      recipients: schedule.recipients.join(", "),
+      selectedUser,
     });
     setFormError("");
     setDialogOpen(true);
   };
 
   const save = async () => {
-    const recipients = form.recipients.split(",").map((email) => email.trim()).filter(Boolean);
-    if (!form.report_type || recipients.length === 0 || !form.time) {
+    let recipientEmails = [];
+    if (form.selectedUser) {
+      recipientEmails = [form.selectedUser.email];
+    } else if (form.recipients) {
+      recipientEmails = form.recipients.split(",").map((email) => email.trim()).filter(Boolean);
+    }
+    if (!form.report_type || recipientEmails.length === 0 || !form.time) {
       setFormError("Choose a report, time, and at least one recipient email.");
       return;
     }
-    if (recipients.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    if (recipientEmails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
       setFormError("Enter valid recipient email addresses separated by commas.");
       return;
     }
@@ -83,7 +131,7 @@ export default function ScheduledReports() {
     setFormError("");
     const payload = {
       ...form,
-      recipients,
+      recipients: recipientEmails,
       ...(form.frequency === "weekly" ? { weekday: form.weekday } : { weekday: undefined }),
       ...(form.frequency === "monthly" ? { day_of_month: Number(form.day_of_month) } : { day_of_month: undefined }),
     };
@@ -157,7 +205,38 @@ export default function ScheduledReports() {
           {form.frequency === "monthly" && <TextField type="number" label="Day of month" value={form.day_of_month} inputProps={{ min: 1, max: 28 }} onChange={(event) => setForm((previous) => ({ ...previous, day_of_month: event.target.value }))} />}
           <TextField type="time" label="Time" value={form.time} InputLabelProps={{ shrink: true }} onChange={(event) => setForm((previous) => ({ ...previous, time: event.target.value }))} />
           <TextField select label="Format" value={form.format} onChange={(event) => setForm((previous) => ({ ...previous, format: event.target.value }))}>{SCHEDULE_FORMATS.map((format) => <MenuItem key={format} value={format}>{format.toUpperCase()}</MenuItem>)}</TextField>
-          <TextField label="Recipients" helperText="Separate email addresses with commas." value={form.recipients} onChange={(event) => setForm((previous) => ({ ...previous, recipients: event.target.value }))} />
+          <Autocomplete
+            options={users}
+            value={form.selectedUser}
+            loading={usersLoading}
+            loadingText="Loading users..."
+            noOptionsText={usersError ? "Users could not be loaded" : "No users with email addresses"}
+            getOptionLabel={(user) => user?.name ? `${user.name} (${user.email})` : user?.email || ""}
+            isOptionEqualToValue={(option, value) => option.id === value?.id || option.email === value?.email}
+            onChange={(_event, user) => setForm((previous) => ({
+              ...previous,
+              selectedUser: user,
+              recipients: user?.email || "",
+            }))}
+            renderOption={(props, user) => (
+              <li {...props} key={user.id || user.email}>
+                <Box>
+                  <Typography variant="body2">{user.name || user.email}</Typography>
+                  {user.name && <Typography variant="caption" color="text.secondary">{user.email}</Typography>}
+                </Box>
+              </li>
+            )}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="Recipients"
+                placeholder="Search users by name or email"
+                helperText={usersError || "Select a user by name or email."}
+                error={Boolean(usersError)}
+                fullWidth
+              />
+            )}
+          />
         </Stack></DialogContent>
         <DialogActions sx={{ p: 2 }}><Button disabled={saving} onClick={() => setDialogOpen(false)}>Cancel</Button><Button variant="contained" disabled={saving} onClick={save}>{saving ? "Saving..." : "Save schedule"}</Button></DialogActions>
       </Dialog>

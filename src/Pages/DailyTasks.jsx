@@ -5,6 +5,7 @@ import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { AuthContext } from "../contexts/AuthContext";
 import { useTaskUpdate } from "../contexts/TaskUpdateContext";
+import { getSpecialTaskLabel, mergeTaskResults } from "../utils/dailyTaskHelpers";
 import {
   Box,
   Button,
@@ -29,66 +30,7 @@ import {
 } from "@mui/material";
 import { useMediaQuery } from "@mui/material";
 
-const COLORS = {
-  light: {
-    background: "#f8f9fa",
-    backgroundSecondary: "#ffffff",
-    card: "#ffffff",
-    border: "#e5e7eb",
-    borderSecondary: "#d1d5db",
-    foreground: "#1a1a24",
-    mutedForeground: "#6b7280",
-    primary: "#6366f1",
-    primaryForeground: "#ffffff",
-    primaryHover: "#4f46e5",
-    primaryBorder: "#818cf8",
-    teal: "#14b8a6",
-    tealBg: "#ecfdf5",
-    tealBorder: "#14b8a6",
-    gold: "#f59e0b",
-    overdue: "#f59e0b",
-    completed: "#22c55e",
-    inProgress: "#3b82f6",
-    awaiting: "#f97316",
-    cardHover: "#f3f4f6",
-    inputBg: "#f9fafb",
-    inputBorder: "#d1d5db",
-    ring: "#6366f1",
-    overlay: "rgba(0, 0, 0, 0.6)",
-    sidebar: "#ffffff",
-    sidebarBorder: "#e5e7eb",
-    sidebarActive: "#f3f4f6",
-  },
-  dark: {
-    background: "#111827",
-    backgroundSecondary: "#1e1e1e",
-    card: "#1e1e1e",
-    border: "#374151",
-    borderSecondary: "#4b5563",
-    foreground: "#f9fafb",
-    mutedForeground: "#9ca3af",
-    primary: "#6366f1",
-    primaryForeground: "#ffffff",
-    primaryHover: "#818cf8",
-    primaryBorder: "#818cf8",
-    teal: "#14b8a6",
-    tealBg: "#064e3b",
-    tealBorder: "#14b8a6",
-    gold: "#f59e0b",
-    overdue: "#f59e0b",
-    completed: "#22c55e",
-    inProgress: "#60a5fa",
-    awaiting: "#fb923c",
-    cardHover: "#2d2d2d",
-    inputBg: "#1f2937",
-    inputBorder: "#374151",
-    ring: "#818cf8",
-    overlay: "rgba(0, 0, 0, 0.75)",
-    sidebar: "#1e1e1e",
-    sidebarBorder: "#374151",
-    sidebarActive: "#2d2d2d",
-  },
-};
+//
 
 const CACHE_DURATION = 30 * 60 * 1000;
 
@@ -254,6 +196,7 @@ const DT_CSS = `
 .dt-row:hover{background:var(--dt-card-hover)}
 .dt-avatar{width:48px;height:48px;flex-shrink:0;border-radius:50%;background:var(--dt-border);display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600;color:var(--dt-fg);text-transform:uppercase}
 .dt-row-body{min-width:0;flex:1}
+.dt-source-badge{display:inline-flex;align-items:center;margin-bottom:8px;padding:4px 9px;border:1px solid var(--dt-teal);border-radius:999px;color:var(--dt-teal);font-size:11px;font-weight:600;line-height:1;text-transform:uppercase;letter-spacing:.04em}
 .dt-row-name{font-size:18px;font-weight:600;color:var(--dt-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dt-row-sub{margin-top:4px;font-size:14px;color:var(--dt-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dt-row-meta{display:flex;flex-shrink:0;align-items:center;gap:20px;margin-left:auto}
@@ -1242,12 +1185,41 @@ function FilterPanelModal({
 export default function DailyTasks() {
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === "dark";
-  const sidebarBg = isDarkMode ? "#1e1e1e" : "#ffffff";
-  const sidebarBorder = isDarkMode ? "#374151" : "#e5e7eb";
-  const colors = isDarkMode ? COLORS.dark : COLORS.light;
+  const sidebarBg = theme.palette.background.default;
+  const sidebarBorder = theme.palette.divider;
+  const colors = {
+    background: theme.palette.background.default,
+    backgroundSecondary: theme.palette.background.paper,
+    card: theme.palette.background.paper,
+    border: theme.palette.divider,
+    borderSecondary: theme.palette.action.hover,
+    foreground: theme.palette.text.primary,
+    mutedForeground: theme.palette.text.secondary,
+    primary: theme.palette.primary.main,
+    primaryForeground: theme.palette.primary.contrastText,
+    primaryHover: theme.palette.primary.dark,
+    primaryBorder: theme.palette.primary.main,
+    teal: theme.palette.secondary.main,
+    tealBg: theme.palette.secondary.dark,
+    tealBorder: theme.palette.secondary.main,
+    gold: theme.palette.warning.main,
+    overdue: theme.palette.error.main,
+    completed: theme.palette.success.main,
+    inProgress: theme.palette.primary.main,
+    awaiting: theme.palette.error.main,
+    cardHover: theme.palette.action.hover,
+    inputBg: theme.palette.background.paper,
+    inputBorder: theme.palette.divider,
+    ring: theme.palette.primary.main,
+    overlay: "rgba(0, 0, 0, 0.6)",
+    sidebar: sidebarBg,
+    sidebarBorder: sidebarBorder,
+    sidebarActive: theme.palette.action.hover,
+  };
 
   const { user, authFetch } = useContext(AuthContext);
   const { updateCount } = useTaskUpdate();
+  const userEmail = user?.email || "";
 
   const userOrgKey = (user?.org_id || user?.Organization || user?.organization || "")
     .toString()
@@ -1301,7 +1273,6 @@ export default function DailyTasks() {
 
   const isFetchingPeopleRef = useRef(false);
   const peopleFetchPromiseRef = useRef(null);
-  const peoplePollRef = useRef(null);
 
   const applyPeople = useCallback((rawPeople, { isPartial = false } = {}) => {
     const mapped = (Array.isArray(rawPeople) ? rawPeople : []).map(normalizePerson);
@@ -1333,53 +1304,6 @@ export default function DailyTasks() {
     }
     return 0;
   }, [API_URL, authFetch, applyPeople]);
-
-  const pollPeopleCache = useCallback(() => {
-    if (peoplePollRef.current) clearInterval(peoplePollRef.current);
-    let attempts = 0;
-    const MAX_ATTEMPTS = 90;
-    let pollInFlight = false;
-
-    peoplePollRef.current = setInterval(async () => {
-      attempts += 1;
-      if (pollInFlight) return;
-      pollInFlight = true;
-      try {
-        const res = await authFetch(`${API_URL}/cache/people`);
-        pollInFlight = false;
-        if (res?.ok) {
-          const data = await res.json();
-          const mapped = applyPeople(data?.cached_data || data?.people || []);
-
-          if (data?.is_complete !== false) {
-            clearInterval(peoplePollRef.current);
-            peoplePollRef.current = null;
-            setIsLoadingPeople(false);
-
-            if (mapped.length === 0) {
-              await fetchMinimalPeopleFallback();
-            }
-            return;
-          }
-
-          if (mapped.length === 0 && attempts <= 2) {
-            fetchMinimalPeopleFallback();
-          }
-          return;
-        }
-      } catch (err) {
-        pollInFlight = false;
-        console.error("People cache poll failed:", err.message);
-      }
-
-      if (attempts >= MAX_ATTEMPTS) {
-        clearInterval(peoplePollRef.current);
-        peoplePollRef.current = null;
-        setIsLoadingPeople(false);
-        await fetchMinimalPeopleFallback();
-      }
-    }, 2000);
-  }, [API_URL, authFetch, applyPeople, fetchMinimalPeopleFallback]);
 
   const fetchAllPeople = useCallback(async (forceRefresh = false) => {
     const cachedOrg = window.dailyTasksPeopleCacheOrg || "";
@@ -1425,7 +1349,6 @@ export default function DailyTasks() {
         if (mapped.length === 0) {
           fetchMinimalPeopleFallback();
         }
-        pollPeopleCache();
         return mapped;
       } catch (err) {
         console.error("Fetch people error:", err.message);
@@ -1439,18 +1362,12 @@ export default function DailyTasks() {
     })();
 
     return peopleFetchPromiseRef.current;
-  }, [API_URL, authFetch, applyPeople, pollPeopleCache, fetchMinimalPeopleFallback, userOrgKey]);
+  }, [API_URL, authFetch, applyPeople, fetchMinimalPeopleFallback, userOrgKey]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!userEmail) return;
     fetchAllPeople(false).catch(() => {});
-  }, [user, fetchAllPeople]);
-
-  useEffect(() => {
-    return () => {
-      if (peoplePollRef.current) clearInterval(peoplePollRef.current);
-    };
-  }, []);
+  }, [userEmail, fetchAllPeople]);
 
   useEffect(() => {
     const userName = `${user?.name || ""} ${user?.surname || ""}`.trim().toLowerCase();
@@ -1590,7 +1507,7 @@ export default function DailyTasks() {
   const [submitting, setSubmitting] = useState(false);
 
   const fetchTaskTypes = useCallback(async () => {
-    if (!user?.email) return;
+    if (!userEmail) return;
     try {
       const res = await authFetch(`${API_URL}/tasktypes`);
       if (!res.ok) throw new Error("Failed to fetch task types");
@@ -1600,7 +1517,7 @@ export default function DailyTasks() {
     } catch (err) {
       console.error("Error fetching task types:", err.message);
     }
-  }, [user, authFetch, API_URL]);
+  }, [userEmail, authFetch, API_URL]);
 
   const getInitialTaskData = () => ({
     taskType: "",
@@ -1796,6 +1713,9 @@ export default function DailyTasks() {
         assigneeEmail = (user?.email || "").trim().toLowerCase();
         resolvedAssigneeName = currentUserFullName || "Me";
       }
+      const selectedAssignee = assigneePeople.find(
+        (candidate) => candidate.email === assigneeEmail,
+      );
 
       const dueDatePart = taskData.dueDate || getTodayDateInput();
       const dueTimePart = taskData.dueTime || getCurrentTimeInput();
@@ -1813,6 +1733,11 @@ export default function DailyTasks() {
         status: taskData.taskStage || "Open",
         assignedfor: assigneeEmail,
         assigned_to_email: assigneeEmail,
+        assigned_to_user_id:
+          selectedAssignee?._id ||
+          (assigneeEmail === (user?.email || "").trim().toLowerCase() ? user?.id : "") ||
+          editingTask?.assigned_to_user_id ||
+          "",
         created_by_email: user?.email || "",
         created_by_name: currentUserFullName,
         contacted_person: {
@@ -1905,13 +1830,13 @@ export default function DailyTasks() {
   }, []);
 
   const fetchUserTasks = useCallback(async (pageNum = 1, append = false) => {
-    if (!user?.email) return;
+    if (!userEmail) return;
     setLoading(true);
     setLoadingMore(append);
     try {
       const dateParams = getFilterDateRangeParams(pendingDateRange, customDateRange);
       const params = new URLSearchParams({
-        email: user.email,
+        email: userEmail,
         page: pageNum.toString(),
         limit: batchSize.toString(),
       });
@@ -1939,12 +1864,31 @@ export default function DailyTasks() {
         }
       }
 
-      const res = await authFetch(`${API_URL}/tasks?${params.toString()}`);
+      const [res, specialRes] = await Promise.all([
+        authFetch(`${API_URL}/tasks?${params.toString()}`),
+        authFetch(`${API_URL}/tasks/my-special-tasks?${params.toString()}`),
+      ]);
       if (!res.ok) throw new Error("Failed to fetch tasks");
       const data = await res.json();
-      const fetchedTasks = Array.isArray(data) ? data : data.tasks || [];
+      let specialData = { tasks: [] };
+      if (specialRes.ok) {
+        try {
+          specialData = await specialRes.json();
+        } catch (err) {
+          console.error("Failed to parse special tasks response:", err);
+        }
+      } else {
+        console.error(
+          `Failed to fetch special tasks: ${specialRes.status} ${specialRes.statusText}`,
+        );
+      }
 
-      const normalized = fetchedTasks.map((task) => ({
+      const fetchedTasks = Array.isArray(data) ? data : data.tasks || [];
+      const fetchedSpecialTasks = Array.isArray(specialData)
+        ? specialData
+        : specialData.tasks || [];
+
+      const normalized = mergeTaskResults(fetchedTasks, fetchedSpecialTasks).map((task) => ({
         ...task,
         taskKind: task.type === "visit" ? "visit" : "call",
         name: task.name || task.taskName || "Unknown",
@@ -1952,16 +1896,23 @@ export default function DailyTasks() {
         type: task.taskType || task.type || "Unknown",
         taskStage: (task.taskStage || task.status || "open"),
         date: task.followup_date || task.date || task.created_at || new Date().toISOString(),
+        specialTaskLabel: getSpecialTaskLabel(task),
       }));
 
       if (append) {
-        setTasks((prev) => [...prev, ...normalized]);
+        setTasks((prev) => mergeTaskResults(prev, normalized));
       } else {
         setTasks(normalized);
       }
 
-      setHasMore(data.has_more || false);
-      setTotalTasks(data.total || data.total_tasks || normalized.length);
+      setHasMore(Boolean(data.has_more || specialData.has_more));
+      setTotalTasks(
+        Math.max(
+          data.total || data.total_tasks || 0,
+          specialData.total || specialData.total_tasks || 0,
+          normalized.length,
+        ),
+      );
       setPage(pageNum);
     } catch (err) {
       console.error("Error fetching tasks:", err.message);
@@ -1969,15 +1920,15 @@ export default function DailyTasks() {
       setLoading(false);
       setLoadingMore(false);
     }
-  }, [user, authFetch, API_URL, pendingDateRange, customDateRange, pendingStageFilter, pendingFilterType, pendingViewFilter, selectedPeople, batchSize, getFilterDateRangeParams]);
+  }, [userEmail, authFetch, API_URL, pendingDateRange, customDateRange, pendingStageFilter, pendingFilterType, pendingViewFilter, selectedPeople, batchSize, getFilterDateRangeParams]);
 
   useEffect(() => {
-    if (user) {
+    if (userEmail) {
       setPage(1);
       fetchUserTasks(1, false);
       fetchTaskTypes();
     }
-  }, [user, fetchUserTasks, fetchTaskTypes]);
+  }, [userEmail, fetchUserTasks, fetchTaskTypes]);
 
   useEffect(() => {
     if (updateCount > 0) {
@@ -2137,6 +2088,9 @@ export default function DailyTasks() {
                 >
                   <div className="dt-avatar">{(task.person || task.name || "?").charAt(0)}</div>
                   <div className="dt-row-body">
+                    {task.specialTaskLabel && (
+                      <span className="dt-source-badge">{task.specialTaskLabel}</span>
+                    )}
                     <div className="dt-row-name">{task.person || "No recipient"}</div>
                     <div className="dt-row-sub">
                       {task.name} <span style={{ margin: "0 6px" }}>•</span> {task.type}

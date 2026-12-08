@@ -5,8 +5,11 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import DownloadIcon from "@mui/icons-material/Download";
 import SaveIcon from "@mui/icons-material/Save";
 import { AuthContext } from "../contexts/AuthContext";
+import { API_BASE } from "../api/config";
 import { exportReport, generateReport, getCatalog, getReport } from "../api/reportingApi";
 import { DEFAULT_PERIOD, REPORT_EXPORT_FORMATS } from "../features/reporting/constants";
+import { buildEnvelopeExport } from "../features/reporting/exporting";
+import { buildGenderByPersonId, filterTwelveTasksEnvelope, getRowGender } from "../features/reporting/filters";
 import KpiGrid from "../features/reporting/components/KpiGrid";
 import PeriodPicker from "../features/reporting/components/PeriodPicker";
 import ReportEnvelopeView from "../features/reporting/components/ReportEnvelopeView";
@@ -46,15 +49,19 @@ const location = useLocation();
     isCustom: searchParams.get("custom") === "true",
   }));
   const [gender, setGender] = useState(() => searchParams.get("gender") || "");
+  const [genderByPersonId, setGenderByPersonId] = useState({});
   const isSuper = Boolean(user?.is_supreme_admin) || normalizeRole(user?.role) === "superadmin";
+  // Keep these as primitive values so a gender-only URL update does not create a
+  // new params object and trigger another report fetch.
+  const campusParam = searchParams.get("campus") || undefined;
+  const organizationParam = searchParams.get("organization") || searchParams.get("org") || undefined;
   const params = useMemo(() => ({
     ...(periodValue.isCustom && periodValue.start_date && periodValue.end_date
       ? { start_date: periodValue.start_date, end_date: periodValue.end_date }
       : { period: periodValue.period }),
-    campus: searchParams.get("campus") || undefined,
-    organization: searchParams.get("organization") || searchParams.get("org") || organization || undefined,
-    gender: gender || undefined,
-  }), [periodValue, gender, organization, searchParams]);
+    campus: campusParam,
+    organization: organizationParam || organization || undefined,
+  }), [periodValue, campusParam, organizationParam, organization]);
 
   // Mirror the selection into the URL so drill-down links (and the dashboard's links) keep it.
   useEffect(() => {
@@ -82,6 +89,51 @@ const location = useLocation();
     return () => { active = false; };
   }, [authFetch]);
 
+  // Twelve Tasks rows are keyed by person_id but do not carry gender. Load the
+  // people directory once per report request and filter locally afterwards.
+  useEffect(() => {
+    if (reportType !== "twelve_tasks") return undefined;
+    let active = true;
+    let timeoutId;
+
+    const loadGenderDirectory = async () => {
+      for (let attempt = 0; attempt < 30 && active; attempt += 1) {
+        const response = await authFetch(`${API_BASE}/cache/people`);
+        if (!active || !response?.ok) return;
+        const data = await response.json();
+        if (!active || !data?.success) return;
+        if (data.cached_data?.length) {
+          setGenderByPersonId(buildGenderByPersonId(data.cached_data));
+        }
+        if (data.is_complete !== false) return;
+        await new Promise((resolve) => { timeoutId = setTimeout(resolve, 2000); });
+      }
+    };
+
+    loadGenderDirectory().catch(() => {});
+    return () => {
+      active = false;
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, [authFetch, params, reportType]);
+
+  const twelveTaskRows = useMemo(
+    () => envelope?.tables?.find((table) => table.key === "twelve_tasks")?.rows || [],
+    [envelope],
+  );
+  const canFilterByGender = useMemo(
+    () => twelveTaskRows.some((row) => Boolean(getRowGender(row, genderByPersonId))),
+    [twelveTaskRows, genderByPersonId],
+  );
+  const displayedEnvelope = useMemo(() => {
+    if (reportType !== "twelve_tasks" || !gender || !canFilterByGender) return envelope;
+    return filterTwelveTasksEnvelope(envelope, gender, genderByPersonId);
+  }, [envelope, reportType, gender, genderByPersonId, canFilterByGender]);
+  const exportUsesGenderFilter = reportType === "twelve_tasks"
+    && Boolean(gender)
+    && canFilterByGender
+    && Boolean(displayedEnvelope);
+
   useEffect(() => {
     if (!reportType) return undefined;
     const selected = catalog.find((item) => item.report_type === reportType);
@@ -105,7 +157,9 @@ const location = useLocation();
     setExporting(format);
     setError(null);
     try {
-      const result = await exportReport(authFetch, reportType, format, params);
+      const result = exportUsesGenderFilter
+        ? buildEnvelopeExport(displayedEnvelope, reportType, format, params)
+        : await exportReport(authFetch, reportType, format, params);
       saveBlob(result.blob, result.filename);
     } catch (requestError) {
       setError(requestError);
@@ -132,6 +186,9 @@ const location = useLocation();
   };
 
   const selectedReport = catalog.find((item) => item.report_type === reportType);
+  const twelveTasksFilteredEmpty = Boolean(gender)
+    && twelveTaskRows.length > 0
+    && displayedEnvelope?.tables?.some((table) => table.key === "twelve_tasks" && table.rows.length === 0);
   const backTo = location.state?.from || "/reports";
   const isDashboardBack = location.state?.from === "/reporting/dashboard";
   if (!reportType) {
@@ -218,14 +275,21 @@ const location = useLocation();
       />}
       {loading && <LinearProgress sx={{ mb: 1.5 }} />}
       {error?.status === 501 && error?.code === "not_implemented" ? <ComingSoonState message={error.message} /> : error && <ReportErrorState error={error} onRetry={() => setError(null)} />}
-      {envelope && (
-        envelope.tables?.some((t) => t.key === "twelve_tasks" && t.rows.length === 0) ? (
-          <Alert severity="info" action={<Button component={RouterLink} to="/admin" color="inherit">Open Admin</Button>}>
-            {["thisWeek", "previousWeek"].includes(envelope.meta?.period?.token)
-              ? `No tasks set for ${envelope.meta.period.label.toLowerCase()}.`
-              : "No tasks set for this period."}
+      {displayedEnvelope && (
+        displayedEnvelope.tables?.some((t) => t.key === "twelve_tasks" && t.rows.length === 0) ? (
+          <Alert
+            severity="info"
+            action={twelveTasksFilteredEmpty
+              ? <Button color="inherit" onClick={() => setGender("")}>Clear filter</Button>
+              : <Button component={RouterLink} to="/admin" color="inherit">Open Admin</Button>}
+          >
+            {twelveTasksFilteredEmpty
+              ? `No tracked people match the ${gender} gender filter.`
+              : ["thisWeek", "previousWeek"].includes(displayedEnvelope.meta?.period?.token)
+                ? `No tasks set for ${displayedEnvelope.meta.period.label.toLowerCase()}.`
+                : "No tasks set for this period."}
           </Alert>
-        ) : <ReportEnvelopeView envelope={envelope} />
+        ) : <ReportEnvelopeView envelope={displayedEnvelope} />
       )}
       {!envelope && !loading && !error && <Alert severity="info">Choose a valid report from the catalog.</Alert>}
     </Box>

@@ -220,11 +220,11 @@ export function HeadcountCard({ sessionId, eventId, presentCount = 0, savedHeadc
 }
 
 export function SurplusDeficitCard({ headcount = 0, presentCount = 0, disabled = false }) {
-  const v = getVariance(headcount, presentCount);
+  const v =headcount == 0 ? { value: 0, label: "Surplus/Deficit", color: "inherit" } : getVariance(presentCount,headcount,);
   return (
     <StatCard
       value={v.value}
-      title={v.label}
+      title={v.label == "Deficit" ? "Missing People" : v.label == "Surplus" ? "Extra People" : "Balanced"}
       valueColor={v.color}
       disabled={disabled}
       tooltip={disabled ? "" : `Headcount ${headcount} vs ${presentCount} recorded: ${v.text}`}

@@ -238,6 +238,31 @@ const getCacheTimestamp = () => {
   return window.globalCacheTimestamp;
 };
 
+const fetchCompletePeopleCache = async (authFetch, initialResponse) => {
+  let response = initialResponse;
+  while (true) {
+    if (!response?.ok) {
+      throw new Error("Failed to fetch people cache");
+    }
+
+    const data = await response.json();
+    if (!data?.success) {
+      throw new Error(data?.error || "People cache returned an error");
+    }
+
+    const refreshPending =
+      data.is_complete === false ||
+      data.source === "stale_cache" ||
+      data.refresh_queued === true;
+    if (!refreshPending) {
+      return Array.isArray(data.cached_data) ? data.cached_data : [];
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    response = await authFetch(`${BASE_URL}/cache/people`);
+  }
+};
+
 // Local YYYY-MM-DD for today, used to fetch only today's events at startup.
 const todayKey = () => {
   const d = new Date();
@@ -492,7 +517,7 @@ function ServiceCheckIn() {
       // because of the server's date-bucket ambiguity.
       if (sessionCaptured.current.size > 0) {
         const present = [...(result.present_attendees || [])];
-        const ids = new Set(present.map((a) => getEntryId(a)));
+        const ids = new Set(present.map((a) => a.person_id || getEntryId(a)));
         const added = [];
         sessionCaptured.current.forEach((entry, gid) => {
           if (gid && !ids.has(gid)) added.push(entry);
@@ -710,13 +735,15 @@ function ServiceCheckIn() {
 
     (async () => {
       try {
+        const cachedPeople = getCachedPeople();
+        const cacheTimestamp = getCacheTimestamp();
         const cacheHit =
-          getCachedPeople() &&
-          getCacheTimestamp() &&
-          Date.now() - getCacheTimestamp() < CACHE_DURATION;
+          cachedPeople?.length > 0 &&
+          cacheTimestamp &&
+          Date.now() - cacheTimestamp < CACHE_DURATION;
 
         if (cacheHit) {
-          const normalisedPeople = getCachedPeople().map(normalisePerson);
+          const normalisedPeople = cachedPeople.map(normalisePerson);
           setAttendees(normalisedPeople);
           setHasDataLoaded(true);
           setIsLoadingPeople(false);
@@ -745,22 +772,20 @@ function ServiceCheckIn() {
           }
         } else {
           setIsLoadingPeople(true);
-          const [evRows, peopleRes] = await Promise.all([
+          const [evRows, peopleResponse] = await Promise.all([
             fetchAllServiceEvents(todayKey()),
             authFetch(`${BASE_URL}/cache/people`),
           ]);
 
-          let normalisedPeople = [];
-          if (peopleRes.ok) {
-            const pd = await peopleRes.json();
-            if (pd.success && pd.cached_data) {
-              normalisedPeople = pd.cached_data.map(normalisePerson);
-              window.globalPeopleCache = pd.cached_data;
-              window.globalCacheTimestamp = Date.now();
-              setAttendees(normalisedPeople);
-              setHasDataLoaded(true);
-            }
-          }
+          const people = await fetchCompletePeopleCache(
+            authFetch,
+            peopleResponse,
+          );
+          const normalisedPeople = people.map(normalisePerson);
+          window.globalPeopleCache = people;
+          window.globalCacheTimestamp = Date.now();
+          setAttendees(normalisedPeople);
+          setHasDataLoaded(true);
           setIsLoadingPeople(false);
 
           {
@@ -786,11 +811,8 @@ function ServiceCheckIn() {
           }
         }
       } catch {
-        toast.error("Failed to load initial data.");
-      } finally {
         setIsLoadingPeople(false);
-        setIsLoadingEvents(false);
-        setIsLoadingHistory(false);
+        toast.error("Failed to load initial data.");
       }
     })();
   }, [authFetch, fetchAllServiceEvents, filterValidEvents, transformEvents]);
@@ -987,8 +1009,7 @@ function ServiceCheckIn() {
       return {
         ...a,
         ...fp,
-        name: fp.name || a.name || "",
-        surname: fp.surname || a.surname || "",
+        name: fp.full_name || a.name || "",
         email: fp.email || a.email || "",
         phone: fp.phone || fp.number || a.phone || "",
         number: fp.number || fp.phone || a.number || "",
@@ -1000,9 +1021,9 @@ function ServiceCheckIn() {
       };
     });
     const sorted = [...full].sort((a, b) =>
-      `${a.name} ${a.surname}`
+      `${a.full_name}`
         .toLowerCase()
-        .localeCompare(`${b.name} ${b.surname}`.toLowerCase()),
+        .localeCompare(`${b.full_name}`.toLowerCase()),
     );
     if (!modalSearch.trim()) return sorted;
     const terms = modalSearch.toLowerCase().trim().split(/\s+/);
@@ -1095,6 +1116,7 @@ function ServiceCheckIn() {
           "",
         assigned_to: cons.assigned_to || cons.assignedTo || "",
         decision_type: cons.decision_type || cons.consolidation_type || "",
+        created_at: cons.created_at || cons.createdAt || "",  
         notes: cons.notes || "",
       };
     });
@@ -1124,27 +1146,37 @@ function ServiceCheckIn() {
     setEditingPerson(null);
     setFormData(emptyForm);
     setSearch("");
+    setIsLoadingPeople(true);
     window.globalPeopleCache = null;
     window.globalCacheTimestamp = null;
     try {
-      await authFetch(`${BASE_URL}/cache/people/refresh`, { method: "POST" });
+      const refreshResponse = await authFetch(
+        `${BASE_URL}/cache/people/refresh`,
+        { method: "POST" },
+      );
+      if (!refreshResponse?.ok) {
+        throw new Error("Failed to start people cache refresh");
+      }
+      const refreshData = await refreshResponse.json();
+      if (!refreshData?.success) {
+        throw new Error(
+          refreshData?.error || "Failed to start people cache refresh",
+        );
+      }
       const [data, cacheResponse] = await Promise.all([
         fetchRealTimeEventData(currentSessionId),
         authFetch(`${BASE_URL}/cache/people`),
       ]);
       if (data) commitRealTimeData(data);
-      if (cacheResponse.ok) {
-        const cacheData = await cacheResponse.json();
-        if (cacheData.success && cacheData.cached_data) {
-          window.globalPeopleCache = cacheData.cached_data;
-          window.globalCacheTimestamp = Date.now();
-          setAttendees(cacheData.cached_data.map(normalisePerson));
-        }
-      }
+      const people = await fetchCompletePeopleCache(authFetch, cacheResponse);
+      window.globalPeopleCache = people;
+      window.globalCacheTimestamp = Date.now();
+      setAttendees(people.map(normalisePerson));
       toast.success("Refresh complete!");
     } catch {
       toast.error("Failed to refresh data from database");
     } finally {
+      setIsLoadingPeople(false);
       setIsRefreshing(false);
     }
   }, [currentSessionId, authFetch, fetchRealTimeEventData, commitRealTimeData]);
@@ -1185,6 +1217,7 @@ function ServiceCheckIn() {
 
   const handleToggleCheckIn = useCallback(async (attendee, presentEntry) => {
     if (!currentSessionId) { toast.error("Please select an event"); return; }
+    console.log("Toggling check-in for attendee:", attendee, "presentEntry:", presentEntry);
 
     const gridId = attendee?.person_id
     if (!gridId) { toast.error("Missing person ID"); return; }
@@ -1218,8 +1251,10 @@ function ServiceCheckIn() {
 
     const removeFromPresent = (prevState) => {
       if (!prevState) return prevState;
-      const filtered = (prevState.present_attendees || []).filter(a => a.person_id !== gridId);
-      // setPresentCount((prev) => Math.max(0, prev - 1));
+      const filtered = (prevState.present_attendees || []).filter(a => {
+        const aId = getEntryId(a);
+        return a.person_id !== gridId
+      });
       return { ...prevState, present_attendees: filtered, present_count: filtered.length };
     };
 
@@ -1231,7 +1266,6 @@ function ServiceCheckIn() {
       });
       if (already) return base;
       const newPresent = [...(base.present_attendees || []), optimisticEntry];
-      // setPresentCount((prev) => prev + 1);
       return { ...base, present_attendees: newPresent, present_count: newPresent.length };
     };
 
@@ -1260,13 +1294,7 @@ function ServiceCheckIn() {
                 event_id: getEventId(currentSessionId),
                 person_data: {
                   id: gridId,
-                  person_id: gridId,
-                  name: attendee?.name,
-                  fullName,
-                  email: attendee?.email,
-                  phone: attendee?.phone,
-                  number: attendee?.number,
-                  leader12: attendee?.leader12,
+                  ...attendee,
                 },
                 type: "attendee",
               }),
@@ -1295,7 +1323,7 @@ function ServiceCheckIn() {
               body: JSON.stringify({
                 event_id: getEventId(currentSessionId),
                 session_id: currentSessionId,
-                person_id: presentId,
+                person_id: attendee?.person_id,
                 type: "attendee",
               }), 
             },
@@ -1338,6 +1366,46 @@ function ServiceCheckIn() {
       commitRealTimeData,
     ],
   );
+
+  const setPersonNewFlag = useCallback(async (person) => {
+    if (!currentSessionId) { toast.error("Please select an event first"); return; }
+    const personId = person?.person_id 
+    const entryKey = personId || String(person?.email || "").toLowerCase().trim();
+    if (!entryKey) { toast.error("Missing person details"); return; }
+    const fullName = `${person?.name || ""} ${person?.surname || ""}`.trim() || "This person";
+    const currentlyNew = isNewInSet(person, mergedNewSet);
+    const personData = {
+      person_id: personId,
+      id: personId, name: person?.name,
+      fullName: fullName === " " ? "" : fullName,
+      email: person?.email || "",
+      phone: person?.number || person?.phone || "",
+      number: person?.number || person?.phone || "",
+      invitedBy:person?.invitedBy,
+      gender: person?.gender,
+      leader1: person?.leader1 || "",
+      leader12: person?.leader12 || "",
+      leader144: person?.leader144 || "",
+    };
+
+    if (currentlyNew) {
+      setSessionNew(prev => { const m = new Map(prev); m.delete(entryKey); return m; });
+      if (personId) {
+        authFetch(`${BASE_URL}/service-checkin/remove`, {
+          method: "DELETE",
+          body: JSON.stringify({event_id: getEventId(currentSessionId), session_id: cleanEventId(currentSessionId), person_id: personId, type: "new_people" }),
+        }).catch(() => { });
+      }
+      toast.info(`${fullName} no longer marked as new`);
+    } else {
+      setSessionNew(prev => { const m = new Map(prev); m.set(entryKey, { ...personData, _id: personId }); return m; });
+      authFetch(`${BASE_URL}/service-checkin/checkin`, {
+        method: "POST",
+        body: JSON.stringify({session_id: cleanEventId(currentSessionId), event_id: events.find((e)=>e.session_id === currentSessionId)?.event_id, person_data: personData, type: "new_person" }),
+      }).catch(() => { });
+      toast.success(`${fullName} marked as new this service`);
+    }
+  }, [currentSessionId, mergedNewSet, authFetch]);
 
   const normalizeLeaderValue = useCallback((value) => {
     if (value == null) return "";
@@ -2138,16 +2206,6 @@ const mainColumns = useMemo(() => {
                 </Paper>
             ))}
           </Box>
-          <TextField
-            label="Headcount"
-            type="number"
-            value={headcountValue}
-            onChange={(event) => setHeadcountValue(event.target.value)}
-            inputProps={{ min: 0, step: 1 }}
-            helperText="Starts from the headcount entered on the check-in screen. Adjust if it differs."
-            fullWidth
-            autoFocus
-          />
         </DialogContent>
         <DialogActions sx={{ p: 2 }}>
           <Button
@@ -2455,12 +2513,12 @@ const mainColumns = useMemo(() => {
                         {modalPaginatedAttendees.map((a, idx) => (
                           <TableRow key={a.id || a._id} hover>
                             <TableCell sx={{ px: isSm ? 0.5 : 1 }}>{modalPage * modalRowsPerPage + idx + 1}</TableCell>
-                            <TableCell><Typography variant="body2" fontWeight={600} noWrap sx={{ fontSize: isSm ? "0.75rem" : "0.875rem" }}>{a.name} {a.surname}</Typography></TableCell>
+                            <TableCell><Typography variant="body2" fontWeight={600} noWrap sx={{ fontSize: isSm ? "0.75rem" : "0.875rem" }}>{a.full_name || "—"}</Typography></TableCell>
                             {!isXs && <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.8rem" }}>{a.phone || a.number || "—"}</Typography></TableCell>}
                             {!isSm && <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.8rem" }}>{a.email || "—"}</Typography></TableCell>}
-                            <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader1 || "—"}</Typography></TableCell>
-                            <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader12 || "—"}</Typography></TableCell>
-                            {!isSm && <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader144 || "—"}</Typography></TableCell>}
+                            <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader_at_1 || "—"}</Typography></TableCell>
+                            <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader_at_12 || "—"}</Typography></TableCell>
+                            {!isSm && <TableCell><Typography variant="body2" noWrap sx={{ fontSize: "0.78rem" }}>{a.leader_at_144 || "—"}</Typography></TableCell>}
                             <TableCell align="center">
                               <Tooltip title="Remove from check-in">
                                 <IconButton color="error" size="small"
@@ -2583,7 +2641,7 @@ const mainColumns = useMemo(() => {
                         {newPeoplePaginatedList.map((a, idx) => (
                           <TableRow key={a.id || a._id} hover onContextMenu={e => handleContextMenu(e, a, "new_person")}>
                             <TableCell>{newPeoplePage * newPeopleRowsPerPage + idx + 1}</TableCell>
-                            <TableCell><Typography variant="body2" fontWeight="medium" noWrap sx={{ fontSize: isSm ? "0.75rem" : "0.875rem" }}>{a.name} {a.surname}</Typography></TableCell>
+                            <TableCell><Typography variant="body2" fontWeight="medium" noWrap sx={{ fontSize: isSm ? "0.75rem" : "0.875rem" }}>{a.full_name || "-"}</Typography></TableCell>
                             {!isXs && <TableCell sx={{ fontSize: "0.8rem" }}>{a.phone || "—"}</TableCell>}
                             {!isSm && <TableCell sx={{ fontSize: "0.8rem" }}>{a.email || "—"}</TableCell>}
                             <TableCell sx={{ fontSize: "0.8rem" }}>{a.gender || "—"}</TableCell>
