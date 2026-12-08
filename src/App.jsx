@@ -274,17 +274,29 @@ function App() {
 
         const profileData = await response.json();
 
+        const defaultAvatars = {
+          female: "https://cdn-icons-png.flaticon.com/512/6997/6997662.png",
+          male: "https://cdn-icons-png.flaticon.com/512/6997/6997675.png",
+          neutral: "https://cdn-icons-png.flaticon.com/512/147/147144.png",
+        };
+        const isDefaultAvatar = (url) =>
+          !!url && Object.values(defaultAvatars).includes(url);
         const getDefaultAvatarUrl = (gender) => {
-          if (!gender) return "https://cdn-icons-png.flaticon.com/512/147/147144.png";
+          if (!gender) return defaultAvatars.neutral;
           const normalized = String(gender).trim().toLowerCase();
-          if (normalized === "female") return "https://cdn-icons-png.flaticon.com/512/6997/6997662.png";
-          if (normalized === "male") return "https://cdn-icons-png.flaticon.com/512/6997/6997675.png";
-          return "https://cdn-icons-png.flaticon.com/512/147/147144.png";
+          if (normalized === "female") return defaultAvatars.female;
+          if (normalized === "male") return defaultAvatars.male;
+          return defaultAvatars.neutral;
         };
 
+        const candidatePic =
+          profileData.profile_picture ||
+          profileData.avatarUrl ||
+          profileData.profilePicUrl ||
+          "";
         const finalProfilePic =
-          profileData.profile_picture && profileData.profile_picture.trim()
-            ? profileData.profile_picture
+          candidatePic && !isDefaultAvatar(candidatePic)
+            ? candidatePic
             : getDefaultAvatarUrl(profileData.gender);
 
         const finalProfile = {
