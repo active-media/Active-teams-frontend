@@ -1713,6 +1713,9 @@ export default function DailyTasks() {
         assigneeEmail = (user?.email || "").trim().toLowerCase();
         resolvedAssigneeName = currentUserFullName || "Me";
       }
+      const selectedAssignee = assigneePeople.find(
+        (candidate) => candidate.email === assigneeEmail,
+      );
 
       const dueDatePart = taskData.dueDate || getTodayDateInput();
       const dueTimePart = taskData.dueTime || getCurrentTimeInput();
@@ -1730,6 +1733,11 @@ export default function DailyTasks() {
         status: taskData.taskStage || "Open",
         assignedfor: assigneeEmail,
         assigned_to_email: assigneeEmail,
+        assigned_to_user_id:
+          selectedAssignee?._id ||
+          (assigneeEmail === (user?.email || "").trim().toLowerCase() ? user?.id : "") ||
+          editingTask?.assigned_to_user_id ||
+          "",
         created_by_email: user?.email || "",
         created_by_name: currentUserFullName,
         contacted_person: {
