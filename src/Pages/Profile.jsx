@@ -547,6 +547,9 @@ export default function Profile() {
           );
         }
         const profileData = await response.json();
+
+        console.log("Current profile data being collected",profileData);
+        
         const userId = profileData?._id || profileData?.id;
         if (userId) localStorage.setItem("userId", String(userId));
 
