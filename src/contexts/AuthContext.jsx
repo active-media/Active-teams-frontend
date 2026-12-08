@@ -130,6 +130,7 @@ export const AuthProvider = ({ children }) => {
       .from('Users')
       .select('*')
       .eq('email', email)
+      .order('created_at', { ascending: false })
       .limit(1);
 
     if (error) throw new Error(error.message || 'Failed to load profile');
@@ -413,47 +414,51 @@ export const AuthProvider = ({ children }) => {
         }
 
         if (['SIGNED_IN', 'TOKEN_REFRESHED', 'INITIAL_SESSION'].includes(event)) {
+          const email = session.user.email;
+          let cachedUser = null;
           const storedRaw = localStorage.getItem(KEY_USER);
 
           if (storedRaw) {
             try {
-              const parsed = ensureUserWithAvatar(JSON.parse(storedRaw));
-
-              if (parsed.email?.toLowerCase() === session.user.email?.toLowerCase()) {
-                // Cache hit — use it
-                if (mounted) {
-                  setUserState(parsed);
-                  setIsAuthenticated(true);
-                }
-              } else {
-                // Email mismatch (e.g. different user on same device) — fetch fresh
-                const profile = await fetchProfileByEmail(session.user.email);
-                const fresh   = ensureUserWithAvatar(profile ?? {});
-                persistUser(fresh);
-                if (mounted) {
-                  setUserState(fresh);
-                  setIsAuthenticated(!!profile);
-                }
-              }
+              cachedUser = JSON.parse(storedRaw);
             } catch {
-              if (mounted) {
-                setUserState(null);
-                setIsAuthenticated(false);
-              }
-            }
-          } else {
-            // No cache — fetch from DB
-            const profile = await fetchProfileByEmail(session.user.email);
-            const fresh   = ensureUserWithAvatar(profile ?? {});
-            persistUser(fresh);
-            if (mounted) {
-              setUserState(fresh);
-              setIsAuthenticated(!!profile);
+              cachedUser = null;
             }
           }
 
+          const cacheMatches =
+            cachedUser?.email?.toLowerCase() === email?.toLowerCase();
+
+          // Show the cached profile immediately, but keep `loading` true until
+          // the database role has been revalidated. A stale cached admin role
+          // must never grant access after the role was changed in the backend.
+          if (cacheMatches && mounted) {
+            setUserState(ensureUserWithAvatar(cachedUser));
+            setIsAuthenticated(true);
+          }
+
+          let profile = null;
+          try {
+            profile = await fetchProfileByEmail(email);
+          } catch (profileError) {
+            console.warn('[Auth] Could not refresh profile:', profileError.message);
+          }
+
+          if (!mounted) return;
+
+          if (profile) {
+            const fresh = ensureUserWithAvatar(profile);
+            persistUser(fresh);
+            setUserState(fresh);
+            setIsAuthenticated(true);
+          } else if (!cacheMatches) {
+            localStorage.removeItem(KEY_USER);
+            setUserState(null);
+            setIsAuthenticated(false);
+          }
+
           hydrateLeadersFromCache();
-          if (mounted) setLoading(false);
+          setLoading(false);
         }
       },
     );
