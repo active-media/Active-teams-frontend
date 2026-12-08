@@ -753,9 +753,10 @@ function ServiceCheckIn() {
               window.globalCacheTimestamp = Date.now();
               setAttendees(normalisedPeople);
               setHasDataLoaded(true);
+              setIsLoadingPeople(false);
             }
           }
-          setIsLoadingPeople(false);
+          // If data not available, keep isLoadingPeople true so the grid shows a loading state
 
           {
             const transformed = transformEvents(evRows, normalisedPeople);
@@ -781,10 +782,6 @@ function ServiceCheckIn() {
         }
       } catch {
         toast.error("Failed to load initial data.");
-      } finally {
-        setIsLoadingPeople(false);
-        setIsLoadingEvents(false);
-        setIsLoadingHistory(false);
       }
     })();
   }, [authFetch, fetchAllServiceEvents, filterValidEvents, transformEvents]);
