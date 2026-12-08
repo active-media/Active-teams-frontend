@@ -8,7 +8,8 @@ import Cropper from "react-easy-crop";
 import getCroppedImg from "../components/cropImageHelper";
 import { UserContext } from "../contexts/UserContext.jsx";
 import { AuthContext, supabase } from "../contexts/AuthContext.jsx";
-import { CameraAlt, ExpandMore } from "@mui/icons-material";
+import CameraAlt from "@mui/icons-material/CameraAlt";
+import ExpandMore from "@mui/icons-material/ExpandMore";
 import { isPasswordValid, PasswordRequirements } from "../components/PasswordField";
 
 /* Add to index.html for the new look (falls back to system fonts if skipped):

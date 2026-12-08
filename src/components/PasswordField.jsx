@@ -7,8 +7,10 @@ import {
   LinearProgress,
   Typography,
 } from "@mui/material";
-import { CheckCircle, RadioButtonUnchecked, Visibility, VisibilityOff } from "@mui/icons-material";
-
+import CheckCircle from "@mui/icons-material/CheckCircle";
+import RadioButtonUnchecked from "@mui/icons-material/RadioButtonUnchecked";
+import Visibility from "@mui/icons-material/Visibility";
+import VisibilityOff from "@mui/icons-material/VisibilityOff";
 export const PASSWORD_RULES = [
   { id: "len", label: "At least 8 characters", test: (p) => p.length >= 8 },
   { id: "lower", label: "One lowercase letter", test: (p) => /[a-z]/.test(p) },
