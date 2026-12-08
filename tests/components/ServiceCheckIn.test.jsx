@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, test, expect, vi, beforeEach } from "vitest";
-import { screen, within, waitFor, fireEvent } from "@testing-library/react";
+import { act, screen, within, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "react-toastify";
 
@@ -22,26 +22,38 @@ import {
 vi.mock("@mui/x-data-grid", async () => {
   const React = await import("react");
   return {
-    DataGrid: ({ rows, columns }) =>
+    DataGrid: ({ rows, columns, loading }) =>
       React.createElement(
         "table",
-        { "data-testid": "datagrid" },
+        { "data-testid": "datagrid", "aria-busy": loading },
         React.createElement(
           "tbody",
           null,
-          rows.map((row) =>
-            React.createElement(
-              "tr",
-              { key: row.id ?? row._id ?? row.email },
-              columns.map((col) =>
+          rows.length
+            ? rows.map((row) =>
+                React.createElement(
+                  "tr",
+                  { key: row.id ?? row._id ?? row.email },
+                  columns.map((col) =>
+                    React.createElement(
+                      "td",
+                      { key: col.field, "data-field": col.field },
+                      col.renderCell
+                        ? col.renderCell({ row })
+                        : row[col.field] ?? "",
+                    ),
+                  ),
+                ),
+              )
+            : React.createElement(
+                "tr",
+                null,
                 React.createElement(
                   "td",
-                  { key: col.field, "data-field": col.field },
-                  col.renderCell ? col.renderCell({ row }) : row[col.field] ?? "",
+                  { colSpan: columns.length },
+                  loading ? "Loading people..." : "No rows",
                 ),
               ),
-            ),
-          ),
         ),
       ),
     GridToolbar: () => null,
@@ -238,6 +250,87 @@ describe("ServiceCheckIn page actions", () => {
     expect(screen.getByText("Amy Ndlovu")).toBeInTheDocument();
     expect(screen.getByText("Ben Ndlovu")).toBeInTheDocument();
   });
+
+  test.each([
+    [
+      "an incomplete cache response",
+      { success: true, cached_data: [], is_complete: false },
+    ],
+    [
+      "a stale cache with a refresh queued",
+      {
+        success: true,
+        cached_data: [],
+        is_complete: true,
+        source: "stale_cache",
+        refresh_queued: true,
+      },
+    ],
+  ])(
+    "keeps the grid loading until the background people cache refresh completes after %s",
+    async (_description, initialCacheData) => {
+      vi.useFakeTimers();
+      try {
+        let cacheReads = 0;
+        let resolveFirstCacheRead;
+        const firstCacheRead = new Promise((resolve) => {
+          resolveFirstCacheRead = resolve;
+        });
+        const routes = makeAuthFetch([
+          {
+            method: "GET",
+            url: "/events/eventsdata",
+            data: { events: [makeEvent()] },
+          },
+          {
+            method: "GET",
+            url: "/cache/people",
+            handler: () => {
+              cacheReads += 1;
+              if (cacheReads === 1) {
+                resolveFirstCacheRead();
+                return jsonResponse(initialCacheData);
+              }
+              return jsonResponse({
+                success: true,
+                cached_data: [amy],
+                is_complete: true,
+              });
+            },
+          },
+          {
+            method: "GET",
+            url: "/service-checkin/real-time-data",
+            data: makeRealtime(),
+          },
+        ]);
+
+        renderPage(routes);
+        await act(async () => {
+          await firstCacheRead;
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(screen.getByText("Loading people...")).toBeInTheDocument();
+        expect(screen.queryByText("No rows")).not.toBeInTheDocument();
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000);
+        });
+
+        expect(screen.getByText("Amy Ndlovu")).toBeInTheDocument();
+        expect(screen.queryByText("No rows")).not.toBeInTheDocument();
+        expect(screen.getByTestId("datagrid")).toHaveAttribute(
+          "aria-busy",
+          "false",
+        );
+        expect(cacheReads).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   test("checking in an absent person POSTs to /service-checkin/checkin and toasts", async () => {
     const routes = routesFor({ events: [makeEvent()], people: [amy], realtime: makeRealtime() });

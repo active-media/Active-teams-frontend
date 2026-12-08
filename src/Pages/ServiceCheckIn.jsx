@@ -238,6 +238,31 @@ const getCacheTimestamp = () => {
   return window.globalCacheTimestamp;
 };
 
+const fetchCompletePeopleCache = async (authFetch, initialResponse) => {
+  let response = initialResponse;
+  while (true) {
+    if (!response?.ok) {
+      throw new Error("Failed to fetch people cache");
+    }
+
+    const data = await response.json();
+    if (!data?.success) {
+      throw new Error(data?.error || "People cache returned an error");
+    }
+
+    const refreshPending =
+      data.is_complete === false ||
+      data.source === "stale_cache" ||
+      data.refresh_queued === true;
+    if (!refreshPending) {
+      return Array.isArray(data.cached_data) ? data.cached_data : [];
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    response = await authFetch(`${BASE_URL}/cache/people`);
+  }
+};
+
 // Local YYYY-MM-DD for today, used to fetch only today's events at startup.
 const todayKey = () => {
   const d = new Date();
@@ -710,13 +735,15 @@ function ServiceCheckIn() {
 
     (async () => {
       try {
+        const cachedPeople = getCachedPeople();
+        const cacheTimestamp = getCacheTimestamp();
         const cacheHit =
-          getCachedPeople() &&
-          getCacheTimestamp() &&
-          Date.now() - getCacheTimestamp() < CACHE_DURATION;
+          cachedPeople?.length > 0 &&
+          cacheTimestamp &&
+          Date.now() - cacheTimestamp < CACHE_DURATION;
 
         if (cacheHit) {
-          const normalisedPeople = getCachedPeople().map(normalisePerson);
+          const normalisedPeople = cachedPeople.map(normalisePerson);
           setAttendees(normalisedPeople);
           setHasDataLoaded(true);
           setIsLoadingPeople(false);
@@ -745,24 +772,21 @@ function ServiceCheckIn() {
           }
         } else {
           setIsLoadingPeople(true);
-          const [evRows, peopleRes] = await Promise.all([
+          const [evRows, peopleResponse] = await Promise.all([
             fetchAllServiceEvents(todayKey()),
             authFetch(`${BASE_URL}/cache/people`),
           ]);
 
-          let normalisedPeople = [];
-          if (peopleRes.ok) {
-            const pd = await peopleRes.json();
-            if (pd.success && pd.cached_data) {
-              normalisedPeople = pd.cached_data.map(normalisePerson);
-              window.globalPeopleCache = pd.cached_data;
-              window.globalCacheTimestamp = Date.now();
-              setAttendees(normalisedPeople);
-              setHasDataLoaded(true);
-              setIsLoadingPeople(false);
-            }
-          }
-          // If data not available, keep isLoadingPeople true so the grid shows a loading state
+          const people = await fetchCompletePeopleCache(
+            authFetch,
+            peopleResponse,
+          );
+          const normalisedPeople = people.map(normalisePerson);
+          window.globalPeopleCache = people;
+          window.globalCacheTimestamp = Date.now();
+          setAttendees(normalisedPeople);
+          setHasDataLoaded(true);
+          setIsLoadingPeople(false);
 
           {
             const transformed = transformEvents(evRows, normalisedPeople);
@@ -787,6 +811,7 @@ function ServiceCheckIn() {
           }
         }
       } catch {
+        setIsLoadingPeople(false);
         toast.error("Failed to load initial data.");
       }
     })();
@@ -1121,27 +1146,37 @@ function ServiceCheckIn() {
     setEditingPerson(null);
     setFormData(emptyForm);
     setSearch("");
+    setIsLoadingPeople(true);
     window.globalPeopleCache = null;
     window.globalCacheTimestamp = null;
     try {
-      await authFetch(`${BASE_URL}/cache/people/refresh`, { method: "POST" });
+      const refreshResponse = await authFetch(
+        `${BASE_URL}/cache/people/refresh`,
+        { method: "POST" },
+      );
+      if (!refreshResponse?.ok) {
+        throw new Error("Failed to start people cache refresh");
+      }
+      const refreshData = await refreshResponse.json();
+      if (!refreshData?.success) {
+        throw new Error(
+          refreshData?.error || "Failed to start people cache refresh",
+        );
+      }
       const [data, cacheResponse] = await Promise.all([
         fetchRealTimeEventData(currentSessionId),
         authFetch(`${BASE_URL}/cache/people`),
       ]);
       if (data) commitRealTimeData(data);
-      if (cacheResponse.ok) {
-        const cacheData = await cacheResponse.json();
-        if (cacheData.success && cacheData.cached_data) {
-          window.globalPeopleCache = cacheData.cached_data;
-          window.globalCacheTimestamp = Date.now();
-          setAttendees(cacheData.cached_data.map(normalisePerson));
-        }
-      }
+      const people = await fetchCompletePeopleCache(authFetch, cacheResponse);
+      window.globalPeopleCache = people;
+      window.globalCacheTimestamp = Date.now();
+      setAttendees(people.map(normalisePerson));
       toast.success("Refresh complete!");
     } catch {
       toast.error("Failed to refresh data from database");
     } finally {
+      setIsLoadingPeople(false);
       setIsRefreshing(false);
     }
   }, [currentSessionId, authFetch, fetchRealTimeEventData, commitRealTimeData]);
@@ -2171,16 +2206,6 @@ const mainColumns = useMemo(() => {
                 </Paper>
             ))}
           </Box>
-          <TextField
-            label="Headcount"
-            type="number"
-            value={headcountValue}
-            onChange={(event) => setHeadcountValue(event.target.value)}
-            inputProps={{ min: 0, step: 1 }}
-            helperText="Starts from the headcount entered on the check-in screen. Adjust if it differs."
-            fullWidth
-            autoFocus
-          />
         </DialogContent>
         <DialogActions sx={{ p: 2 }}>
           <Button
