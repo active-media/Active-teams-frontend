@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Box,
-  Paper,
   Typography,
-  Stack,
   Button,
   TextField,
   Chip,
@@ -20,8 +18,10 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Paper,
 } from "@mui/material";
 import { Search, Download } from "@mui/icons-material";
+import { useTheme } from "@mui/material/styles";
 import { toast } from "react-toastify";
 import { Line } from "react-chartjs-2";
 import * as XLSX from "xlsx";
@@ -53,6 +53,83 @@ import {
 ChartJS.register(CategoryScale, LinearScale, LineElement, PointElement, Title, Tooltip, Legend);
 
 const targetKey = (pid, service) => `${pid}:${service}`;
+
+const COLORS = {
+  light: {
+    surface: "#f8f9fa",
+    card: "#ffffff",
+    cardHover: "#f3f4f6",
+    border: "#e5e7eb",
+    fg: "#1a1a24",
+    muted: "#6b7280",
+    primary: "#6366f1",
+    primaryFg: "#ffffff",
+    primaryBorder: "#818cf8",
+    teal: "#14b8a6",
+    inputBg: "#f9fafb",
+  },
+  dark: {
+    surface: "#111827",
+    card: "#1e1e1e",
+    cardHover: "#2d2d2d",
+    border: "#374151",
+    fg: "#f9fafb",
+    muted: "#9ca3af",
+    primary: "#6366f1",
+    primaryFg: "#ffffff",
+    primaryBorder: "#818cf8",
+    teal: "#14b8a6",
+    inputBg: "#1f2937",
+  },
+};
+
+const SI_CSS = `
+.si-root{--si-surface:var(--si-surface-val);--si-card:var(--si-card-val);--si-card-hover:var(--si-card-hover-val);--si-border:var(--si-border-val);--si-fg:var(--si-fg-val);--si-muted:var(--si-muted-val);--si-primary:var(--si-primary-val);--si-primary-fg:var(--si-primary-fg-val);--si-primary-border:var(--si-primary-border-val);--si-teal:var(--si-teal-val);--si-input-bg:var(--si-input-bg-val);color:var(--si-fg);box-sizing:border-box}
+.si-root *{box-sizing:border-box}
+.si-heading-row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+.si-title{margin:0;font-size:28px;font-weight:700;letter-spacing:-.02em;color:var(--si-fg)}
+.si-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.si-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;font-family:inherit;background:var(--si-card);color:var(--si-fg);border:1px solid var(--si-border)}
+.si-btn:hover{background:var(--si-card-hover)}
+.si-btn:disabled{opacity:.55;cursor:not-allowed}
+.si-btn--primary{background:var(--si-primary);color:var(--si-primary-fg);border-color:var(--si-primary-border)}
+.si-btn--primary:hover{filter:brightness(1.05)}
+.si-btn--teal{background:transparent;color:var(--si-teal);border-color:var(--si-teal)}
+.si-btn--danger{background:transparent;color:#ef4444;border-color:#ef4444}
+.si-btn--small{padding:8px 12px;font-size:12px}
+.si-stats{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:24px}
+.si-stat{border-radius:14px;border:1px solid var(--si-border);background:var(--si-card);padding:14px 18px;min-width:150px}
+.si-stat-num{font-size:34px;font-weight:700;line-height:1;color:var(--si-fg)}
+.si-stat-label{margin-top:8px;font-size:11px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--si-muted)}
+.si-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px}
+.si-search{flex:1 1 260px;max-width:420px}
+.si-list{display:flex;flex-direction:column;gap:12px}
+.si-row{display:flex;align-items:center;gap:16px;border-radius:14px;border:1px solid var(--si-border);background:var(--si-card);padding:16px 20px;transition:background .15s}
+.si-row:hover{background:var(--si-card-hover)}
+.si-avatar{width:42px;height:42px;flex-shrink:0;border-radius:50%;background:var(--si-border);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600;color:var(--si-fg);text-transform:uppercase}
+.si-row-body{min-width:0;flex:1}
+.si-row-name{font-size:15px;font-weight:600;color:var(--si-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.si-row-sub{margin-top:3px;font-size:13px;color:var(--si-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.si-row-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.si-section-title{margin:0 0 12px;font-size:16px;font-weight:600;color:var(--si-fg)}
+.si-empty{border-radius:14px;border:1px solid var(--si-border);background:var(--si-card);padding:28px;text-align:center;font-size:14px;color:var(--si-muted)}
+.si-marked-card{border-radius:14px;border:1px solid var(--si-border);background:var(--si-card);padding:18px}
+.si-marked-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.si-name{font-size:15px;font-weight:600;color:var(--si-fg);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.si-pill{display:inline-flex;align-items:center;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;letter-spacing:.02em}
+.si-pill--staff{background:rgba(99,102,241,.14);color:#6366f1;border:1px solid rgba(99,102,241,.35)}
+.si-pill--intern{background:rgba(20,184,166,.14);color:#14b8a6;border:1px solid rgba(20,184,166,.35)}
+.si-service-block{border:1px solid var(--si-border);border-radius:12px;padding:14px;background:var(--si-surface)}
+.si-service-label{font-size:12px;font-weight:600;color:var(--si-muted);margin-bottom:10px;text-transform:uppercase;letter-spacing:.06em}
+.si-service-fields{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.si-meta{font-size:13px;color:var(--si-muted)}
+@media (max-width:768px){
+  .si-title{font-size:24px}
+  .si-row{flex-wrap:wrap}
+  .si-row-actions{width:100%;margin-left:0;padding-top:10px;border-top:1px solid var(--si-border)}
+  .si-stat{min-width:calc(50% - 6px);flex:1}
+}
+`;
 
 /**
  * Staff & Intern Statistics.
@@ -88,6 +165,9 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
   const [historyMessage, setHistoryMessage] = useState(null);
 
   const authorized = canAccessStaffIntern(currentUser);
+  const theme = useTheme();
+  const isDarkMode = theme.palette.mode === "dark";
+  const colors = isDarkMode ? COLORS.dark : COLORS.light;
   const ROWS_PER_PAGE = 25;
 
   const flatten = (data) => data?.results || data?.people || (Array.isArray(data) ? data : []);
@@ -445,27 +525,47 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
   if (!authorized) return null;
 
   return (
-    <Paper sx={{ p: 3, borderRadius: 2, boxShadow: 1 }} data-testid="staff-intern-section">
-      <Box display="flex" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} mb={2}>
-        <Typography variant="h6" fontWeight={600}>Staff &amp; Intern Statistics</Typography>
-        <Box display="flex" alignItems="center" gap={1}>
-          {week && <Chip size="small" label={`Week ${week}`} data-testid="staff-intern-week" />}
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Download />}
+    <Box
+      className="si-root"
+      data-testid="staff-intern-section"
+      style={{
+        "--si-surface-val": colors.surface,
+        "--si-card-val": colors.card,
+        "--si-card-hover-val": colors.cardHover,
+        "--si-border-val": colors.border,
+        "--si-fg-val": colors.fg,
+        "--si-muted-val": colors.muted,
+        "--si-primary-val": colors.primary,
+        "--si-primary-fg-val": colors.primaryFg,
+        "--si-primary-border-val": colors.primaryBorder,
+        "--si-teal-val": colors.teal,
+        "--si-input-bg-val": colors.inputBg,
+      }}
+    >
+      <style>{SI_CSS}</style>
+
+      <div className="si-heading-row">
+        <h2 className="si-title">Staff &amp; Intern Statistics</h2>
+        <div className="si-actions">
+          {week && (
+            <Chip size="small" label={`Week ${week}`} data-testid="staff-intern-week" />
+          )}
+          <button
+            type="button"
+            className="si-btn"
             onClick={handleDownload}
             disabled={historyLoading || Boolean((rangeStart || rangeEnd) && !historyIsCurrent)}
             data-testid="download-xlsx"
           >
+            <Download fontSize="small" />
             Download XLSX
-          </Button>
-        </Box>
-      </Box>
+          </button>
+        </div>
+      </div>
 
       {/* Upcoming services */}
       {Object.keys(services).length > 0 && (
-        <Stack direction="row" spacing={1} flexWrap="wrap" mb={2} data-testid="staff-intern-services">
+        <div className="si-actions" style={{ marginBottom: 20 }} data-testid="staff-intern-services">
           {Object.entries(services).map(([key, s]) => (
             <Chip
               key={key}
@@ -475,170 +575,327 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
               label={`${s.label || key}: ${s.date}${s.event?.event_name ? ` — ${s.event.event_name}` : ""}${s.passed ? " (closed)" : " (upcoming)"}`}
             />
           ))}
-        </Stack>
+        </div>
       )}
 
       {loading && <LinearProgress sx={{ mb: 2 }} />}
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }} action={<Button size="small" onClick={fetchAll}>Retry</Button>}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button size="small" onClick={fetchAll}>
+              Retry
+            </Button>
+          }
+        >
           {error}
         </Alert>
       )}
 
       {!loading && people.length === 0 && !error ? (
-        <Alert severity="info" data-testid="staff-intern-empty">No people found.</Alert>
+        <div className="si-empty" data-testid="staff-intern-empty">
+          No people found.
+        </div>
       ) : (
         <Box>
+          <div className="si-stats">
+            <div className="si-stat">
+              <div className="si-stat-num">{unmarked.length}</div>
+              <div className="si-stat-label">Unmarked</div>
+            </div>
+            <div className="si-stat">
+              <div className="si-stat-num">{staff.length}</div>
+              <div className="si-stat-label">Staff</div>
+            </div>
+            <div className="si-stat">
+              <div className="si-stat-num">{intern.length}</div>
+              <div className="si-stat-label">Interns</div>
+            </div>
+            <div className="si-stat">
+              <div className="si-stat-num">
+                {totals.friday.actual + totals.sunday.actual} /{" "}
+                {totals.friday.target + totals.sunday.target}
+              </div>
+              <div className="si-stat-label">Weekly Actual / Target</div>
+            </div>
+          </div>
+
           {/* ── Unmarked people (main list) ── */}
-          <Typography variant="subtitle1" fontWeight={600} mb={1}>
-            People ({unmarked.length} unmarked)
-          </Typography>
+          <div className="si-toolbar">
+            <h3 className="si-section-title" style={{ margin: 0 }}>
+              People ({unmarked.length} unmarked)
+            </h3>
+          </div>
           <TextField
             size="small"
             fullWidth
             placeholder="Search by name or email"
             value={search}
-            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-            sx={{ mb: 2 }}
-            InputProps={{ startAdornment: (<InputAdornment position="start"><Search fontSize="small" /></InputAdornment>) }}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            className="si-search"
+            sx={{ mb: 2, maxWidth: 420 }}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <Search fontSize="small" />
+                </InputAdornment>
+              ),
+            }}
           />
-          <Stack spacing={1} sx={{ mb: 3 }}>
+
+          <div className="si-list" style={{ marginBottom: 28 }}>
             {pagedUnmarked.map((p) => {
               const pid = p._id || p.id;
+              const displayName =
+                [p.Name || p.name, p.Surname || p.surname].filter(Boolean).join(" ") ||
+                "Unknown";
               return (
-                <Box key={pid} data-testid={`unmarked-${pid}`} sx={{ p: 1, border: "1px solid", borderColor: "divider", borderRadius: 1 }}>
-                  <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" justifyContent="space-between">
-                    <Typography variant="body2">{p.Name || p.name} {p.Surname || p.surname} ({p.Email || p.email})</Typography>
-                    <Box display="flex" gap={1}>
-                      <Button size="small" variant="outlined" color="primary" onClick={() => mark(pid, "staff")}>Mark as Staff</Button>
-                      <Button size="small" variant="outlined" color="secondary" onClick={() => mark(pid, "intern")}>Mark as Intern</Button>
-                    </Box>
-                  </Box>
-                </Box>
+                <div className="si-row" key={pid} data-testid={`unmarked-${pid}`}>
+                  <div className="si-avatar">{displayName.charAt(0)}</div>
+                  <div className="si-row-body">
+                    <div className="si-row-name">{displayName}</div>
+                    <div className="si-row-sub">{p.Email || p.email || "—"}</div>
+                  </div>
+                  <div className="si-row-actions">
+                    <button
+                      type="button"
+                      className="si-btn si-btn--small si-btn--primary"
+                      onClick={() => mark(pid, "staff")}
+                    >
+                      Mark as Staff
+                    </button>
+                    <button
+                      type="button"
+                      className="si-btn si-btn--small si-btn--teal"
+                      onClick={() => mark(pid, "intern")}
+                    >
+                      Mark as Intern
+                    </button>
+                  </div>
+                </div>
               );
             })}
-            {unmarked.length === 0 && (<Alert severity="info">Everyone has been classified as Staff or Intern.</Alert>)}
-            {unmarked.length > 0 && filteredUnmarked.length === 0 && (
-              <Alert severity="info">No people match “{search}”.</Alert>
+            {unmarked.length === 0 && (
+              <div className="si-empty">Everyone has been classified as Staff or Intern.</div>
             )}
-          </Stack>
+            {unmarked.length > 0 && filteredUnmarked.length === 0 && (
+              <div className="si-empty">No people match “{search}”.</div>
+            )}
+          </div>
           {filteredUnmarked.length > ROWS_PER_PAGE && (
             <Box display="flex" justifyContent="center" mb={3}>
-              <Pagination size="small" count={totalPages} page={currentPage} onChange={(_, value) => setPage(value)} />
+              <Pagination
+                size="small"
+                count={totalPages}
+                page={currentPage}
+                onChange={(_, value) => setPage(value)}
+              />
             </Box>
           )}
 
           {/* ── Marked Staff / Intern group ── */}
-          <Typography variant="subtitle1" fontWeight={600} mb={1}>
-            Staff &amp; Intern Group ({markedCount} — {staff.length} staff, {intern.length} intern)
-          </Typography>
+          <div className="si-toolbar">
+            <h3 className="si-section-title" style={{ margin: 0 }}>
+              Staff &amp; Intern Group ({markedCount} — {staff.length} staff, {intern.length} intern)
+            </h3>
+          </div>
           {markedCount === 0 ? (
-            <Alert severity="info" sx={{ mb: 3 }}>No one marked yet. Use “Mark as Staff” or “Mark as Intern” above.</Alert>
+            <div className="si-empty" style={{ marginBottom: 28 }}>
+              No one marked yet. Use “Mark as Staff” or “Mark as Intern” above.
+            </div>
           ) : (
-            <Stack spacing={1.5} sx={{ mb: 3 }}>
+            <div className="si-list" style={{ marginBottom: 28 }}>
               {[...staff, ...intern].map((p) => {
                 const pid = p._id || p.id;
                 const m = marked[pid];
+                const displayName =
+                  [p.Name || p.name, p.Surname || p.surname].filter(Boolean).join(" ") ||
+                  "Unknown";
                 return (
-                  <Box key={pid} data-testid={`marked-${pid}`} sx={{ p: 1.5, border: "1px solid", borderColor: m.type === "staff" ? "primary.main" : "secondary.main", borderRadius: 1, bgcolor: "action.hover" }}>
-                    <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" justifyContent="space-between" mb={1}>
-                      <Typography variant="body2" fontWeight={600}>
-                        {p.Name || p.name} {p.Surname || p.surname}
-                        <Chip size="small" sx={{ ml: 1 }} color={m.type === "staff" ? "primary" : "secondary"} label={m.type === "staff" ? "Staff" : "Intern"} />
-                      </Typography>
-                      <Button size="small" color="error" onClick={() => unmark(pid)}>Unmark</Button>
-                    </Box>
+                  <div className="si-marked-card" key={pid} data-testid={`marked-${pid}`}>
+                    <div className="si-marked-top">
+                      <div className="si-name">
+                        <span
+                          className="si-avatar"
+                          style={{ width: 32, height: 32, fontSize: 13 }}
+                        >
+                          {displayName.charAt(0)}
+                        </span>
+                        {displayName}
+                        <span className={`si-pill si-pill--${m.type}`}>
+                          {m.type === "staff" ? "Staff" : "Intern"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="si-btn si-btn--small si-btn--danger"
+                        onClick={() => unmark(pid)}
+                      >
+                        Unmark
+                      </button>
+                    </div>
                     <Grid container spacing={1.5}>
                       {SERVICES.map((service) => {
-                        const s = targetsByPerson[pid]?.[service] || { target: 0, actual: 0, met: false, closed: false };
+                        const s = targetsByPerson[pid]?.[service] || {
+                          target: 0,
+                          actual: 0,
+                          met: false,
+                          closed: false,
+                        };
                         const saving = savingTarget[targetKey(pid, service)];
                         return (
                           <Grid item xs={12} md={6} key={service}>
-                            <Typography variant="caption" color="text.secondary">
-                              {SERVICE_LABELS[service]}
-                            </Typography>
-                            <Box display="flex" flexWrap="wrap" gap={1} alignItems="center">
-                              <TextField size="small" label="Target" type="number" value={s.target} disabled={s.closed}
-                                inputProps={{ min: 0, step: 1 }} onChange={(e) => setTargetField(pid, service, "target", e.target.value)}
-                                data-testid={`target-${pid}-${service}`} />
-                              <TextField size="small" label="Actual" type="number" value={s.actual} disabled={s.closed}
-                                inputProps={{ min: 0, step: 1 }} onChange={(e) => setTargetField(pid, service, "actual", e.target.value)}
-                                data-testid={`actual-${pid}-${service}`} />
-                              {s.closed && (
-                                <Chip
+                            <div className="si-service-block">
+                              <div className="si-service-label">{SERVICE_LABELS[service]}</div>
+                              <div className="si-service-fields">
+                                <TextField
                                   size="small"
-                                  color={s.met ? "success" : "error"}
-                                  label={s.met ? "Met" : "Not met"}
-                                  data-testid={`met-${pid}-${service}`}
+                                  label="Target"
+                                  type="number"
+                                  value={s.target}
+                                  disabled={s.closed}
+                                  inputProps={{ min: 0, step: 1 }}
+                                  onChange={(e) =>
+                                    setTargetField(pid, service, "target", e.target.value)
+                                  }
+                                  data-testid={`target-${pid}-${service}`}
                                 />
-                              )}
-                              {!s.closed ? (
-                                <>
-                                  <Button size="small" variant="contained" disabled={saving} onClick={() => saveTarget(pid, service)}>Save</Button>
-                                  <Button size="small" variant="outlined" color="warning" onClick={() => closeTarget(pid, service)} data-testid={`close-${pid}-${service}`}>Close</Button>
-                                </>
-                              ) : (
-                                <Button size="small" variant="outlined" onClick={() => reopenTarget(pid, service)} data-testid={`reopen-${pid}-${service}`}>Reopen</Button>
-                              )}
-                            </Box>
+                                <TextField
+                                  size="small"
+                                  label="Actual"
+                                  type="number"
+                                  value={s.actual}
+                                  disabled={s.closed}
+                                  inputProps={{ min: 0, step: 1 }}
+                                  onChange={(e) =>
+                                    setTargetField(pid, service, "actual", e.target.value)
+                                  }
+                                  data-testid={`actual-${pid}-${service}`}
+                                />
+                                {s.closed && (
+                                  <Chip
+                                    size="small"
+                                    color={s.met ? "success" : "error"}
+                                    label={s.met ? "Met" : "Not met"}
+                                    data-testid={`met-${pid}-${service}`}
+                                  />
+                                )}
+                                {!s.closed ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="si-btn si-btn--small si-btn--primary"
+                                      disabled={saving}
+                                      onClick={() => saveTarget(pid, service)}
+                                    >
+                                      {saving ? "Saving…" : "Save"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="si-btn si-btn--small"
+                                      onClick={() => closeTarget(pid, service)}
+                                      data-testid={`close-${pid}-${service}`}
+                                    >
+                                      Close
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="si-btn si-btn--small"
+                                    onClick={() => reopenTarget(pid, service)}
+                                    data-testid={`reopen-${pid}-${service}`}
+                                  >
+                                    Reopen
+                                  </button>
+                                )}
+                              </div>
+                              <div className="si-meta" style={{ marginTop: 8 }}>
+                                {s.actual} / {s.target}
+                              </div>
+                            </div>
                           </Grid>
                         );
                       })}
                     </Grid>
-                  </Box>
+                  </div>
                 );
               })}
-            </Stack>
+            </div>
           )}
 
           {/* ── Target vs Actual totals ── */}
-          <Grid container spacing={2} mb={2}>
-            <Grid item xs={12} sm={6}>
-              <Card variant="outlined" sx={{ p: 2 }}>
-                <Typography variant="subtitle2" color="text.secondary">Friday Service</Typography>
-                <Typography variant="h6">{totals.friday.actual} / {totals.friday.target} ({totals.friday.percent}%)</Typography>
-              </Card>
-            </Grid>
-            <Grid item xs={12} sm={6}>
-              <Card variant="outlined" sx={{ p: 2 }}>
-                <Typography variant="subtitle2" color="text.secondary">Sunday Service</Typography>
-                <Typography variant="h6">{totals.sunday.actual} / {totals.sunday.target} ({totals.sunday.percent}%)</Typography>
-              </Card>
-            </Grid>
-          </Grid>
+          <div className="si-stats">
+            <div className="si-stat" style={{ flex: "1 1 220px" }}>
+              <div className="si-stat-label" style={{ marginTop: 0 }}>
+                Friday Service
+              </div>
+              <div className="si-stat-num" style={{ marginTop: 8 }}>
+                {totals.friday.actual} / {totals.friday.target}
+              </div>
+              <div className="si-meta" style={{ marginTop: 6 }}>
+                {totals.friday.percent}% of target
+              </div>
+            </div>
+            <div className="si-stat" style={{ flex: "1 1 220px" }}>
+              <div className="si-stat-label" style={{ marginTop: 0 }}>
+                Sunday Service
+              </div>
+              <div className="si-stat-num" style={{ marginTop: 8 }}>
+                {totals.sunday.actual} / {totals.sunday.target}
+              </div>
+              <div className="si-meta" style={{ marginTop: 6 }}>
+                {totals.sunday.percent}% of target
+              </div>
+            </div>
+          </div>
 
           {/* ── Chart ── */}
-          <Typography variant="subtitle1" fontWeight={600} mb={2}>Target vs Actual — Staff vs Intern</Typography>
+          <h3 className="si-section-title">Target vs Actual — Staff vs Intern</h3>
           {markedCount === 0 ? (
-            <Alert severity="info">Classification data will appear in the chart once people are marked.</Alert>
+            <div className="si-empty">
+              Classification data will appear in the chart once people are marked.
+            </div>
           ) : (
-            <Box sx={{ height: 320 }}>
-              <Line
-                data={chartData}
-                options={{
-                  responsive: true,
-                  maintainAspectRatio: false,
-                  plugins: {
-                    legend: { position: "top" },
-                    title: { display: false },
-                    tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label} — ${ctx.label}: ${ctx.parsed.y}` } },
-                  },
-                  scales: {
-                    x: { title: { display: true, text: "Service" } },
-                    y: { beginAtZero: true, title: { display: true, text: "Count" }, ticks: { precision: 0 } },
-                  },
-                }}
-              />
-            </Box>
+            <Card variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
+              <Box sx={{ height: 320 }}>
+                <Line
+                  data={chartData}
+                  options={{
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                      legend: { position: "top" },
+                      title: { display: false },
+                      tooltip: {
+                        callbacks: {
+                          label: (ctx) => `${ctx.dataset.label} — ${ctx.label}: ${ctx.parsed.y}`,
+                        },
+                      },
+                    },
+                    scales: {
+                      x: { title: { display: true, text: "Service" } },
+                      y: {
+                        beginAtZero: true,
+                        title: { display: true, text: "Count" },
+                        ticks: { precision: 0 },
+                      },
+                    },
+                  }}
+                />
+              </Box>
+            </Card>
           )}
         </Box>
       )}
 
       {/* ── Past targets by date range ── */}
       <Box mt={4} data-testid="staff-intern-history">
-        <Typography variant="subtitle1" fontWeight={600} mb={1}>
-          Past Targets (Date Range)
-        </Typography>
+        <h3 className="si-section-title">Past Targets (Date Range)</h3>
         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" mb={2}>
           <TextField
             size="small"
@@ -695,7 +952,8 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
         )}
         {history && historyRange && (
           <Typography variant="body2" color="text.secondary" mb={1}>
-            Showing {history.length} target{history.length === 1 ? "" : "s"} from {historyRange.start} to {historyRange.end}
+            Showing {history.length} target{history.length === 1 ? "" : "s"} from{" "}
+            {historyRange.start} to {historyRange.end}
           </Typography>
         )}
         {history && historyServices.length > 0 && (
@@ -713,7 +971,10 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
               </TableHead>
               <TableBody>
                 {historyServices.map((s) => (
-                  <TableRow key={`${s.service}-${s.date}`} data-testid={`history-service-${s.service}-${s.date}`}>
+                  <TableRow
+                    key={`${s.service}-${s.date}`}
+                    data-testid={`history-service-${s.service}-${s.date}`}
+                  >
                     <TableCell>{s.date}</TableCell>
                     <TableCell>{s.label || SERVICE_LABELS[s.service] || s.service}</TableCell>
                     <TableCell align="right">{s.targets_recorded || 0}</TableCell>
@@ -769,12 +1030,19 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
                     >
                       <TableCell>{t.date || "—"}</TableCell>
                       <TableCell>{name}</TableCell>
-                      <TableCell>{type === "staff" ? "Staff" : type === "intern" ? "Intern" : "—"}</TableCell>
+                      <TableCell>
+                        {type === "staff" ? "Staff" : type === "intern" ? "Intern" : "—"}
+                      </TableCell>
                       <TableCell>{SERVICE_LABELS[t.service] || t.service}</TableCell>
                       <TableCell align="right">{toNonNegativeInt(t.target)}</TableCell>
                       <TableCell align="right">{toNonNegativeInt(t.actual)}</TableCell>
                       <TableCell>
-                        <Chip size="small" color={color} variant={t.closed ? "filled" : "outlined"} label={status} />
+                        <Chip
+                          size="small"
+                          color={color}
+                          variant={t.closed ? "filled" : "outlined"}
+                          label={status}
+                        />
                       </TableCell>
                     </TableRow>
                   );
@@ -784,6 +1052,6 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
           </TableContainer>
         )}
       </Box>
-    </Paper>
+    </Box>
   );
 }
