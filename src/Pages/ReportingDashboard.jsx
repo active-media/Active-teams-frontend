@@ -474,8 +474,11 @@ export default function ReportingDashboard() {
       if (v) carried.set(k, v);
     });
     const qs = carried.toString();
-    const pathname = qs ? `${route}?${qs}` : route;
-    return { pathname, state: { from: "/reporting/dashboard" } };
+    return {
+      pathname: route,
+      search: qs ? `?${qs}` : "",
+      state: { from: "/reporting/dashboard" },
+    };
   };
 
   const isNetworkError = error && /failed to fetch|networkerror|load failed/i.test(error.message || "");
