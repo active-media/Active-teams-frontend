@@ -869,7 +869,7 @@ const NewUserModal = ({
             }}
             size="small"
             error={!!formErrors.password}
-            helperText={formErrors.password}
+            helperText={formErrors.password || "Must include upper/lowercase, a number, a symbol, and be 8-72 characters."}
             disabled={loading}
             sx={inputStyles}
           />
