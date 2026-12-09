@@ -393,7 +393,7 @@ function ServiceCheckIn() {
     [isXs, isSm, isMd, isLg],
   );
 
-  const containerPadding = rv(0.5, 1, 1.5, 2, 2);
+  const containerPadding = rv(0.5, 1, 1, 1, 2);
   const cardSpacing = rv(0.5, 1, 1.25, 1.5, 1.5);
 
   const attendeeMap = useMemo(() => {
