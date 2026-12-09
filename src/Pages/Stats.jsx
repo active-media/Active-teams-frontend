@@ -615,6 +615,14 @@ const StatsDashboard = () => {
   const [cellsLoading, setCellsLoading] = useState(false);
   const [cellsError, setCellsError] = useState(null);
   const { authFetch, user } = useContext(AuthContext);
+  // The Staff & Intern Statistics tab is only available to admins, super admins,
+  // leader@12 and leader@1. Everyone else must never land on (or stay on) it.
+  const canViewStaffIntern = canAccessStaffIntern(user);
+  useEffect(() => {
+    if (activeTab === 3 && !canViewStaffIntern) {
+      setActiveTab(0);
+    }
+  }, [activeTab, canViewStaffIntern]);
   const statsLockRef = useRef(false);
   const cellsLockRef = useRef(false);
   // Set when a fetch is requested while another one is in flight; the fetch
@@ -781,44 +789,42 @@ const StatsDashboard = () => {
               : range.start;
         const endDate = period === "custom" ? customRange.end : range.end;
 
-        let allEvents = [];
-        let page = 1;
-        const limit = 90;
-
-        while (true) {
+        const limit = 100;
+        const hierarchyParams = buildHierarchyParams();
+        const fetchPage = async (page) => {
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), 100000);
-
           try {
-            const hierarchyParams = buildHierarchyParams();
             const url = `${BACKEND_URL}/events/cells?all_events=true&event_type=Cells&page=${page}&limit=${limit}&start_date=${startDate}&end_date=${endDate}${hierarchyParams ? `&${hierarchyParams}` : ""}`;
-
             const res = await authFetch(url, { signal: controller.signal });
             clearTimeout(timeoutId);
-
             if (!res.ok) {
               const errText = await res.text().catch(() => "No error details");
-              throw new Error(
-                `Cells page ${page} failed: ${res.status} – ${errText}`,
-              );
+              throw new Error(`Cells page ${page} failed: ${res.status} – ${errText}`);
             }
-
-            const json = await res.json();
-            const pageEvents =
-              json.cells || json.data || json.events || json.results || [];
-
-            if (pageEvents.length === 0) break;
-
-            allEvents.push(...pageEvents);
-
-            if (pageEvents.length < limit) break;
-            page++;
+            return await res.json();
           } catch (err) {
-            if (err?.name === "AbortError") {
-              console.warn(`Cell fetch timeout on page ${page}`);
-              break; // keep whatever was collected before the timeout
-            }
-            throw err; // real failure → outer catch shows the error banner
+            clearTimeout(timeoutId);
+            if (err?.name === "AbortError") return { __timeout: true, events: [] };
+            throw err;
+          }
+        };
+
+        const first = await fetchPage(1);
+        let allEvents = first?.events || first?.cells || first?.data || first?.results || [];
+        const totalPages = Number(first?.pagination?.total_pages || first?.total_pages || 1);
+
+        if (totalPages > 1) {
+          const CONCURRENCY = 4;
+          for (let start = 2; start <= totalPages; start += CONCURRENCY) {
+            const pages = [];
+            for (let p = start; p < start + CONCURRENCY && p <= totalPages; p += 1) pages.push(p);
+            const batch = await Promise.all(pages.map((p) => fetchPage(p)));
+            batch.forEach((json) => {
+              if (json?.__timeout) return;
+              const pageEvents = json?.events || json?.cells || json?.data || json?.results || [];
+              allEvents = allEvents.concat(pageEvents);
+            });
           }
         }
 
@@ -2005,7 +2011,7 @@ const StatsDashboard = () => {
           <Tab label={`CELLS (${cells.length})`} />
           <Tab label={`TASKS (${stats.allTasks.length})`} />
           <Tab label={`CALENDAR (${calendarEvents.length} EVENTS)`} />
-          {canAccessStaffIntern(user) && <Tab label="Staff & Intern Statistics" />}
+          {canViewStaffIntern && <Tab label="Staff & Intern Statistics" />}
         </Tabs>
       </Paper>
 
@@ -3102,7 +3108,7 @@ const StatsDashboard = () => {
   </DialogContent>
 </Dialog>
 
-        {activeTab === 3 && canAccessStaffIntern(user) && (
+        {activeTab === 3 && canViewStaffIntern && (
           <StaffInternStatistics
             authFetch={authFetch}
             currentUser={user}

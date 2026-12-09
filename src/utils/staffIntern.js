@@ -18,19 +18,62 @@ export const SERVICE_LABELS = {
 };
 
 /**
+ * Normalise a role string so `leader@12`, `Leader At 12`, `leader_at_12` and
+ * `leaderAt12` all collapse to the same token.
+ * @param {*} role
+ * @returns {string}
+ */
+const roleToken = (role) =>
+  String(role || "")
+    .toLowerCase()
+    .replace(/[\s@_-]/g, "");
+
+/**
+ * Super admin detection: the flag on the user record, the role name or the
+ * well-known supreme admin e-mail.
+ * @param {object|null} user
+ * @returns {boolean}
+ */
+export const isStaffInternSuperAdmin = (user) => {
+  if (!user) return false;
+  if (user.is_supreme_admin === true || user.is_supreme_admin === "true") return true;
+  const role = roleToken(user.role);
+  if (role === "superadmin" || role === "supremeadmin") return true;
+  const email = String(user.email || "").toLowerCase().trim();
+  return email === "plaatjiessamuel98@gmail.com";
+};
+
+/**
  * Role gate for the Staff & Intern section.
- * Only `admin` and `leader@12` (any spelling) may view or edit the data.
+ * `admin`, super admin, `leader@12` and `leader@1` (any spelling) may view
+ * the data.
  * @param {object|null} user
  * @returns {boolean}
  */
 export const canAccessStaffIntern = (user) => {
   if (!user) return false;
-  const role = String(user.role || "")
-    .toLowerCase()
-    .replace(/[\s@_-]/g, "");
-  // "leaderAt12" -> leaderat12, "leader@12" -> leader12
-  return role === "admin" || role === "leaderat12" || role === "leader12";
+  if (isStaffInternSuperAdmin(user)) return true;
+  const role = roleToken(user.role);
+  // "leaderAt12" -> leaderat12, "leader@12" -> leader12, "leader@1" -> leader1
+  if (role === "admin" || role === "admins") return true;
+  if (role === "leaderat12" || role === "leader12") return true;
+  if (role === "leader" || role === "leader1" || role === "leaderat1") return true;
+  return false;
 };
+
+/**
+ * Only admins and super admins may edit a target that has already been saved
+ * (actual, target value, reset, close/reopen).
+ * @param {object|null} user
+ * @returns {boolean}
+ */
+export const canManageStaffInternTargets = (user) => {
+  if (!user) return false;
+  if (isStaffInternSuperAdmin(user)) return true;
+  const role = roleToken(user.role);
+  return role === "admin" || role === "admins" || role === "administrator";
+};
+
 
 /**
  * Coerce any value to a non-negative integer. Invalid / negative values become 0.
