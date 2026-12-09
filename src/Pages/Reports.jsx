@@ -10,7 +10,6 @@ import { exportReport, generateReport, getCatalog, getReport } from "../api/repo
 import { DEFAULT_PERIOD, REPORT_EXPORT_FORMATS } from "../features/reporting/constants";
 import { buildEnvelopeExport } from "../features/reporting/exporting";
 import { buildGenderByPersonId, filterTwelveTasksEnvelope, getRowGender } from "../features/reporting/filters";
-import KpiGrid from "../features/reporting/components/KpiGrid";
 import PeriodPicker from "../features/reporting/components/PeriodPicker";
 import ReportEnvelopeView from "../features/reporting/components/ReportEnvelopeView";
 import { ComingSoonState, ReportErrorState } from "../features/reporting/components/ReportStates";
@@ -85,9 +84,9 @@ const location = useLocation();
     getCatalog(authFetch)
       .then((result) => { if (active) setCatalog(result); })
       .catch((requestError) => { if (active) setError(requestError); })
-      .finally(() => { if (active) setLoading(false); });
+      .finally(() => { if (active && !reportType) setLoading(false); });
     return () => { active = false; };
-  }, [authFetch]);
+  }, [authFetch, reportType]);
 
   // Twelve Tasks rows are keyed by person_id but do not carry gender. Load the
   // people directory once per report request and filter locally afterwards.
@@ -136,22 +135,21 @@ const location = useLocation();
 
   useEffect(() => {
     if (!reportType) return undefined;
-    const selected = catalog.find((item) => item.report_type === reportType);
-    if (selected && !selected.implemented) {
-      setError({ status: 501, code: "not_implemented", reportType, message: `The ${reportType} report is not implemented.` });
-      setLoading(false);
-      return undefined;
-    }
     if (periodValue.isCustom && (!periodValue.start_date || !periodValue.end_date)) return undefined;
     let active = true;
     setLoading(true);
     setError(null);
     getReport(authFetch, reportType, params)
       .then((result) => { if (active) setEnvelope(result); })
-      .catch((requestError) => { if (active) setError(requestError); })
+      .catch((requestError) => {
+        if (active) {
+          setError(requestError);
+          setEnvelope(null);
+        }
+      })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [authFetch, catalog, params, periodValue, reportType]);
+  }, [authFetch, params, periodValue.end_date, periodValue.isCustom, periodValue.start_date, reportType]);
 
   const runExport = async (format) => {
     setExporting(format);
