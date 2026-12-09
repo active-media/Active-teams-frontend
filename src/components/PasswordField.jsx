@@ -11,6 +11,7 @@ import { CheckCircle, RadioButtonUnchecked, Visibility, VisibilityOff } from "@m
 
 export const PASSWORD_RULES = [
   { id: "len", label: "At least 8 characters", test: (p) => p.length >= 8 },
+  { id: "max", label: "No more than 72 characters", test: (p) => p.length <= 72 },
   { id: "lower", label: "One lowercase letter", test: (p) => /[a-z]/.test(p) },
   { id: "upper", label: "One uppercase letter", test: (p) => /[A-Z]/.test(p) },
   { id: "digit", label: "One number", test: (p) => /\d/.test(p) },
