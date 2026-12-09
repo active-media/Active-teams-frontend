@@ -253,22 +253,32 @@ const NewUserModal = ({
 
       let active = true;
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      // The people list can be slow on a cold backend, so give it room before
+      // aborting — an early abort used to wipe the list ("0 people loaded").
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
 
       (async () => {
-        try {
-          const [peopleResponse, usersResponse] = await Promise.all([
-            authFetch(`${BASE_URL}/people/all-minimal`, { signal: controller.signal }),
-            authFetch(`${BASE_URL}/users?limit=1000`, { signal: controller.signal }),
-          ]);
+        const load = async (url) => {
+          try {
+            const response = await authFetch(url, { signal: controller.signal });
+            if (!response.ok) return [];
+            return extractPeople(await response.json());
+          } catch (error) {
+            if (!controller.signal.aborted) {
+              console.error('NewUserModal: failed to load people', error);
+            }
+            return [];
+          }
+        };
 
-          const peopleData = peopleResponse.ok ? await peopleResponse.json() : {};
-          const usersData = usersResponse.ok ? await usersResponse.json() : {};
-          const rawPeople = [...extractPeople(peopleData), ...extractPeople(usersData)];
-          if (active) setPeopleList(mergePeople([], rawPeople));
-        } catch (error) {
-          if (!controller.signal.aborted) console.error('NewUserModal: failed to load people', error);
-          if (active) setPeopleList([]);
+        try {
+          // Fetch both sources independently: one slow or failing source must
+          // not discard the other one.
+          const [people, users] = await Promise.all([
+            load(`${BASE_URL}/people/all-minimal`),
+            load(`${BASE_URL}/users?limit=1000`),
+          ]);
+          if (active) setPeopleList(mergePeople([], [...people, ...users]));
         } finally {
           clearTimeout(timeoutId);
           if (active) setPeopleLoading(false);
