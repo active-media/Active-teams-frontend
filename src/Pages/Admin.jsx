@@ -294,13 +294,26 @@ export default function AdminDashboard() {
           (userOrgId && (o.org_id || '').trim().toLowerCase() === userOrgId)
         );
       }
-      if (mountedRef.current) setOrganizations(orgs);
+      if (mountedRef.current) {
+        setOrganizations(orgs);
+        // The stored organization can differ in case ("active church" vs
+        // "Active Church"), which used to filter every user out and leave the
+        // dashboard empty. Match it against the canonical organization name.
+        const match = orgs.find(o =>
+          (o.name || '').trim().toLowerCase() === (selectedOrg || '').trim().toLowerCase()
+        );
+        if (match?.name && match.name !== selectedOrg) {
+          setSelectedOrg(match.name);
+          globalOrgFilter = match.name;
+          localStorage.setItem('selectedOrganization', match.name);
+        }
+      }
     } catch (e) {
       console.error('fetchOrgs error', e);
     } finally {
       if (mountedRef.current) setLoadingOrgs(false);
     }
-  }, [API_BASE_URL, authFetch, isSupremeAdmin, isAdmin, currentUser]);
+  }, [API_BASE_URL, authFetch, isSupremeAdmin, isAdmin, currentUser, selectedOrg]);
 
   // ─── MAIN LOAD ────────────────
   useEffect(() => {
@@ -965,6 +978,28 @@ export default function AdminDashboard() {
           ));
         })()}
       </Grid>
+
+      {users.length === 0 && (
+        <Alert severity="warning" sx={{ mb: 3, borderRadius: 2 }}>
+          No users found for “{selectedOrg}”.
+          {selectedOrg !== 'Active Church' && (
+            <Button
+              size="small"
+              sx={{ ml: 1.5 }}
+              onClick={() => {
+                globalDataLoaded = false;
+                globalOrgFilter = null;
+                globalUsersData = null;
+                fetchingRef.current = false;
+                setSelectedOrg('Active Church');
+                localStorage.setItem('selectedOrganization', 'Active Church');
+              }}
+            >
+              Switch to Active Church
+            </Button>
+          )}
+        </Alert>
+      )}
 
       {/* Main panel */}
       <Paper sx={{ boxShadow: 3, borderRadius: 2, overflow: 'hidden' }}>
