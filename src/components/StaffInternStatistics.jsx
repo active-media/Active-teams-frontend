@@ -19,24 +19,22 @@ import {
   TableHead,
   TableRow,
   Paper,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  FormControlLabel,
+  Radio,
+  RadioGroup,
 } from "@mui/material";
 import { Search, Download } from "@mui/icons-material";
 import { useTheme } from "@mui/material/styles";
 import { toast } from "react-toastify";
-import { Line } from "react-chartjs-2";
 import * as XLSX from "xlsx";
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  LineElement,
-  PointElement,
-  Title,
-  Tooltip,
-  Legend,
-} from "chart.js";
+import TrendChart from "../features/reporting/components/TrendChart";
 import {
   canAccessStaffIntern,
+  canManageStaffInternTargets,
   splitPeopleByClassification,
   buildTargetsByPerson,
   combineClassificationAndTargets,
@@ -49,8 +47,6 @@ import {
   SERVICES,
   SERVICE_LABELS,
 } from "../utils/staffIntern";
-
-ChartJS.register(CategoryScale, LinearScale, LineElement, PointElement, Title, Tooltip, Legend);
 
 const targetKey = (pid, service) => `${pid}:${service}`;
 
@@ -89,13 +85,16 @@ const SI_CSS = `
 .si-heading-row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:20px}
 .si-title{margin:0;font-size:28px;font-weight:700;letter-spacing:-.02em;color:var(--si-fg)}
 .si-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
-.si-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;font-family:inherit;background:var(--si-card);color:var(--si-fg);border:1px solid var(--si-border)}
+.si-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;font-family:inherit;background:var(--si-card);color:var(--si-fg);border:1px solid var(--si-border);transition:background .15s,border-color .15s,color .15s,box-shadow .15s}
 .si-btn:hover{background:var(--si-card-hover)}
 .si-btn:disabled{opacity:.55;cursor:not-allowed}
 .si-btn--primary{background:var(--si-primary);color:var(--si-primary-fg);border-color:var(--si-primary-border)}
-.si-btn--primary:hover{filter:brightness(1.05)}
+.si-btn--primary:hover{background:var(--si-primary);color:var(--si-primary-fg);border-color:var(--si-primary-border);box-shadow:0 2px 10px rgba(99,102,241,.35)}
+.si-btn--primary:active{box-shadow:none;transform:translateY(1px)}
 .si-btn--teal{background:transparent;color:var(--si-teal);border-color:var(--si-teal)}
+.si-btn--teal:hover{background:rgba(20,184,166,.1);color:var(--si-teal);border-color:var(--si-teal)}
 .si-btn--danger{background:transparent;color:#ef4444;border-color:#ef4444}
+.si-btn--danger:hover{background:rgba(239,68,68,.1);color:#ef4444;border-color:#ef4444}
 .si-btn--small{padding:8px 12px;font-size:12px}
 .si-stats{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:24px}
 .si-stat{border-radius:14px;border:1px solid var(--si-border);background:var(--si-card);padding:14px 18px;min-width:150px}
@@ -120,14 +119,16 @@ const SI_CSS = `
 .si-pill--staff{background:rgba(99,102,241,.14);color:#6366f1;border:1px solid rgba(99,102,241,.35)}
 .si-pill--intern{background:rgba(20,184,166,.14);color:#14b8a6;border:1px solid rgba(20,184,166,.35)}
 .si-service-block{border:1px solid var(--si-border);border-radius:12px;padding:14px;background:var(--si-surface)}
-.si-service-label{font-size:12px;font-weight:600;color:var(--si-muted);margin-bottom:10px;text-transform:uppercase;letter-spacing:.06em}
-.si-service-fields{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.si-service-label{font-size:12px;font-weight:600;color:var(--si-muted);margin-bottom:10px;text-transform:uppercase;letter-spacing:.06em;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.si-service-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.si-service-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--si-border)}
 .si-meta{font-size:13px;color:var(--si-muted)}
 @media (max-width:768px){
   .si-title{font-size:24px}
   .si-row{flex-wrap:wrap}
   .si-row-actions{width:100%;margin-left:0;padding-top:10px;border-top:1px solid var(--si-border)}
   .si-stat{min-width:calc(50% - 6px);flex:1}
+  .si-service-fields{grid-template-columns:1fr}
 }
 `;
 
@@ -163,59 +164,32 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState(null);
   const [historyMessage, setHistoryMessage] = useState(null);
+  const [closeDialog, setCloseDialog] = useState(null);
+  const [closeMetChoice, setCloseMetChoice] = useState(true);
+  const [resettingTarget, setResettingTarget] = useState({});
 
   const authorized = canAccessStaffIntern(currentUser);
+  const canManageTargets = canManageStaffInternTargets(currentUser);
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === "dark";
   const colors = isDarkMode ? COLORS.dark : COLORS.light;
   const ROWS_PER_PAGE = 25;
 
-  const flatten = (data) => data?.results || data?.people || (Array.isArray(data) ? data : []);
-
   const fetchPeopleList = useCallback(async () => {
-    const PER_PAGE = 200;
-    const MAX_PAGES = 200; // safety cap
-    const fetchPage = async (page) => {
-      const res = await authFetch(`${backendUrl}/people?page=${page}&perPage=${PER_PAGE}`);
-      if (!res.ok) {
-        let detail = "Failed to fetch people";
-        try {
-          const err = await res.json();
-          detail = err.detail || detail;
-        } catch { /* ignore */ }
-        throw new Error(detail);
+    // Load only Users (app accounts), not the whole People table.
+    const res = await authFetch(`${backendUrl}/staff-intern/people`);
+    if (!res.ok) {
+      let detail = "Failed to fetch users";
+      try {
+        const err = await res.json();
+        detail = err.detail || detail;
+      } catch {
+        /* ignore */
       }
-      return res.json();
-    };
-
-    const first = await fetchPage(1);
-    const list = flatten(first);
-    const reportedTotal = Number(first?.total);
-    const reportedPages = Number(first?.total_pages);
-    const totalPages = Math.min(
-      200,
-      Number.isFinite(reportedPages) && reportedPages > 0
-        ? reportedPages
-        : Number.isFinite(reportedTotal) && reportedTotal > 0
-          ? Math.ceil(reportedTotal / 200)
-          : list.length < 200
-            ? 1
-            : 200,
-    );
-
-    const CONCURRENCY = 8;
-    for (let start = 2; start <= totalPages; start += CONCURRENCY) {
-      const pages = [];
-      for (let p = start; p < start + CONCURRENCY && p <= totalPages; p += 1) pages.push(p);
-      const batch = await Promise.all(pages.map((p) =>
-        authFetch(`${backendUrl}/people?page=${p}&perPage=200`).then((r) => (r.ok ? r.json() : { results: [] })),
-      ));
-      batch.forEach((data) => {
-        const arr = data?.results || data?.people || (Array.isArray(data) ? data : []);
-        list.push(...arr);
-      });
+      throw new Error(detail);
     }
-    return list;
+    const data = await res.json();
+    return data?.people || [];
   }, [authFetch, backendUrl]);
 
   const loadTargets = useCallback(async () => {
@@ -236,22 +210,22 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
     try {
       setLoading(true);
       setError(null);
-      const list = await fetchPeopleList();
+      // Load people and targets in parallel (independent requests).
+      const [list] = await Promise.all([fetchPeopleList(), loadTargets()]);
       const initial = {};
-      list.forEach((p) => {
+      (list || []).forEach((p) => {
         const pid = p._id || p.id;
         if (pid && p.staffStatus && p.staffStatus !== "none") {
           initial[pid] = { type: p.staffStatus, saving: false };
         }
       });
       setMarked(initial);
-      setPeople(list);
+      setPeople(list || []);
     } catch (err) {
       setError(err.message || "Failed to load people");
     } finally {
       setLoading(false);
     }
-    await loadTargets();
   }, [authorized, fetchPeopleList, loadTargets]);
 
   useEffect(() => {
@@ -359,12 +333,12 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
   );
 
   const closeTarget = useCallback(
-    async (pid, service) => {
+    async (pid, service, met) => {
       try {
         const res = await authFetch(`${backendUrl}/staff-intern/targets/${pid}/close`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ service, week_identifier: week || undefined }),
+          body: JSON.stringify({ service, week_identifier: week || undefined, met }),
         });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Failed to close");
         const data = await res.json();
@@ -376,6 +350,57 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
     },
     [authFetch, backendUrl, week, mergeTarget],
   );
+
+  const openCloseDialog = useCallback(
+    (pid, service) => {
+      const entry = targetsByPerson[pid]?.[service] || { target: 0, actual: 0 };
+      const computed = toNonNegativeInt(entry.actual) >= toNonNegativeInt(entry.target);
+      setCloseMetChoice(computed);
+      setCloseDialog({ pid, service });
+    },
+    [targetsByPerson],
+  );
+
+  const confirmClose = useCallback(async () => {
+    if (!closeDialog) return;
+    const { pid, service } = closeDialog;
+    setCloseDialog(null);
+    await closeTarget(pid, service, closeMetChoice);
+  }, [closeDialog, closeMetChoice, closeTarget]);
+
+  const resetTarget = useCallback(
+    async (pid, service) => {
+      const key = targetKey(pid, service);
+      setResettingTarget((s) => ({ ...s, [key]: true }));
+      try {
+        const params = new URLSearchParams({ service });
+        if (week) params.set("week_identifier", week);
+        const res = await authFetch(
+          `${backendUrl}/staff-intern/targets/${pid}?${params.toString()}`,
+          { method: "DELETE" },
+        );
+        if (!res.ok) {
+          let detail = "Failed to reset target";
+          try { detail = (await res.json()).detail || detail; } catch { /* ignore */ }
+          throw new Error(detail);
+        }
+        setTargetsByPerson((prev) => {
+          const next = { ...prev };
+          const person = { ...(next[pid] || {}) };
+          delete person[service];
+          next[pid] = person;
+          return next;
+        });
+        toast.success("Target reset");
+      } catch (err) {
+        toast.error(err.message || "Failed to reset target");
+      } finally {
+        setResettingTarget((s) => ({ ...s, [key]: false }));
+      }
+    },
+    [authFetch, backendUrl, week],
+  );
+
 
   const reopenTarget = useCallback(
     async (pid, service) => {
@@ -406,6 +431,18 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
     [people, marked],
   );
   const chartData = useMemo(() => buildTargetVsActualChart(entries), [entries]);
+  const chartSeries = useMemo(
+    () => (chartData?.datasets || []).map((dataset) => ({
+      key: dataset.label,
+      label: dataset.label,
+      color: dataset.borderColor,
+      points: (chartData?.labels || []).map((label, index) => ({
+        x: label,
+        y: Number(dataset.data?.[index]) || 0,
+      })),
+    })),
+    [chartData],
+  );
   const totals = useMemo(() => computeTargetVsActual(entries), [entries]);
   const markedCount = Object.keys(entries).length;
 
@@ -747,17 +784,42 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
                           closed: false,
                         };
                         const saving = savingTarget[targetKey(pid, service)];
+                        const resetting = resettingTarget[targetKey(pid, service)];
+                        const targetSaved = Boolean(s.id);
+                        const targetValue = toNonNegativeInt(s.target);
+                        const actualValue = toNonNegativeInt(s.actual);
+                        // Once a target has been saved only admins / super admins may edit it.
+                        const editable = canManageTargets || !targetSaved;
+                        const targetLocked = s.closed || !editable;
+                        const actualLocked = s.closed || !editable || !targetSaved || targetValue <= 0;
                         return (
                           <Grid item xs={12} md={6} key={service}>
                             <div className="si-service-block">
-                              <div className="si-service-label">{SERVICE_LABELS[service]}</div>
+                              <div className="si-service-label">
+                                <span>{SERVICE_LABELS[service]}</span>
+                                {s.closed && (
+                                  <Chip
+                                    size="small"
+                                    color={s.met ? "success" : "error"}
+                                    label={s.met ? "Met" : "Not met"}
+                                    data-testid={`met-${pid}-${service}`}
+                                  />
+                                )}
+                              </div>
                               <div className="si-service-fields">
                                 <TextField
                                   size="small"
                                   label="Target"
                                   type="number"
                                   value={s.target}
-                                  disabled={s.closed}
+                                  disabled={targetLocked}
+                                  helperText={
+                                    targetSaved && !canManageTargets
+                                      ? "Only admins can edit a saved target"
+                                      : targetSaved
+                                        ? "Target saved"
+                                        : " "
+                                  }
                                   inputProps={{ min: 0, step: 1 }}
                                   onChange={(e) =>
                                     setTargetField(pid, service, "target", e.target.value)
@@ -769,35 +831,51 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
                                   label="Actual"
                                   type="number"
                                   value={s.actual}
-                                  disabled={s.closed}
+                                  disabled={actualLocked}
+                                  helperText={
+                                    !s.closed && !targetSaved
+                                      ? "Save the target first"
+                                      : !s.closed && !canManageTargets
+                                        ? "Only admins can edit a saved target"
+                                        : " "
+                                  }
                                   inputProps={{ min: 0, step: 1 }}
                                   onChange={(e) =>
                                     setTargetField(pid, service, "actual", e.target.value)
                                   }
                                   data-testid={`actual-${pid}-${service}`}
                                 />
-                                {s.closed && (
-                                  <Chip
-                                    size="small"
-                                    color={s.met ? "success" : "error"}
-                                    label={s.met ? "Met" : "Not met"}
-                                    data-testid={`met-${pid}-${service}`}
-                                  />
-                                )}
+                              </div>
+                              <div className="si-service-actions">
                                 {!s.closed ? (
                                   <>
                                     <button
                                       type="button"
                                       className="si-btn si-btn--small si-btn--primary"
-                                      disabled={saving}
+                                      disabled={
+                                        saving || targetValue <= 0 || (targetSaved && !canManageTargets)
+                                      }
                                       onClick={() => saveTarget(pid, service)}
+                                      data-testid={`save-${pid}-${service}`}
                                     >
                                       {saving ? "Saving…" : "Save"}
                                     </button>
                                     <button
                                       type="button"
                                       className="si-btn si-btn--small"
-                                      onClick={() => closeTarget(pid, service)}
+                                      disabled={
+                                        resetting || !canManageTargets || (!targetSaved && targetValue <= 0)
+                                      }
+                                      onClick={() => resetTarget(pid, service)}
+                                      data-testid={`reset-${pid}-${service}`}
+                                    >
+                                      {resetting ? "Resetting…" : "Reset"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="si-btn si-btn--small"
+                                      disabled={!targetSaved || !canManageTargets}
+                                      onClick={() => openCloseDialog(pid, service)}
                                       data-testid={`close-${pid}-${service}`}
                                     >
                                       Close
@@ -807,15 +885,16 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
                                   <button
                                     type="button"
                                     className="si-btn si-btn--small"
+                                    disabled={!canManageTargets}
                                     onClick={() => reopenTarget(pid, service)}
                                     data-testid={`reopen-${pid}-${service}`}
                                   >
                                     Reopen
                                   </button>
                                 )}
-                              </div>
-                              <div className="si-meta" style={{ marginTop: 8 }}>
-                                {s.actual} / {s.target}
+                                <span className="si-meta" style={{ marginLeft: "auto" }}>
+                                  {actualValue} / {targetValue}
+                                </span>
                               </div>
                             </div>
                           </Grid>
@@ -862,32 +941,7 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
             </div>
           ) : (
             <Card variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-              <Box sx={{ height: 320 }}>
-                <Line
-                  data={chartData}
-                  options={{
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                      legend: { position: "top" },
-                      title: { display: false },
-                      tooltip: {
-                        callbacks: {
-                          label: (ctx) => `${ctx.dataset.label} — ${ctx.label}: ${ctx.parsed.y}`,
-                        },
-                      },
-                    },
-                    scales: {
-                      x: { title: { display: true, text: "Service" } },
-                      y: {
-                        beginAtZero: true,
-                        title: { display: true, text: "Count" },
-                        ticks: { precision: 0 },
-                      },
-                    },
-                  }}
-                />
-              </Box>
+              <TrendChart series={chartSeries} height={300} />
             </Card>
           )}
         </Box>
@@ -1052,6 +1106,36 @@ export default function StaffInternStatistics({ authFetch, currentUser, backendU
           </TableContainer>
         )}
       </Box>
+
+      {/* ── Close target dialog (choose Met / Not met) ── */}
+      <Dialog
+        open={Boolean(closeDialog)}
+        onClose={() => setCloseDialog(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Close target</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" mb={1.5}>
+            {closeDialog
+              ? `${SERVICE_LABELS[closeDialog.service] || closeDialog.service} — was the target met?`
+              : ""}
+          </Typography>
+          <RadioGroup
+            value={closeMetChoice ? "met" : "not-met"}
+            onChange={(e) => setCloseMetChoice(e.target.value === "met")}
+          >
+            <FormControlLabel value="met" control={<Radio />} label="Target Met" />
+            <FormControlLabel value="not-met" control={<Radio />} label="Not Met" />
+          </RadioGroup>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCloseDialog(null)}>Cancel</Button>
+          <Button variant="contained" onClick={confirmClose}>
+            Close target
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }
