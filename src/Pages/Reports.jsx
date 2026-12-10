@@ -1,10 +1,11 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Box, Button, Card, Chip, LinearProgress, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import DownloadIcon from "@mui/icons-material/Download";
 import SaveIcon from "@mui/icons-material/Save";
 import { AuthContext } from "../contexts/AuthContext";
+import { API_BASE } from "../api/config";
 import { exportReport, generateReport, getCatalog, getReport } from "../api/reportingApi";
 import { DEFAULT_PERIOD, REPORT_EXPORT_FORMATS } from "../features/reporting/constants";
 import KpiGrid from "../features/reporting/components/KpiGrid";
@@ -12,6 +13,7 @@ import PeriodPicker from "../features/reporting/components/PeriodPicker";
 import ReportEnvelopeView from "../features/reporting/components/ReportEnvelopeView";
 import { ComingSoonState, ReportErrorState } from "../features/reporting/components/ReportStates";
 import { normalizeRole } from "../utils/roleNormalizer";
+import { filterGlobalServiceEvents, getServiceForDate } from "../utils/staffIntern";
 
 function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -46,7 +48,20 @@ const location = useLocation();
     isCustom: searchParams.get("custom") === "true",
   }));
   const [gender, setGender] = useState(() => searchParams.get("gender") || "");
+  const [selectedSessionId, setSelectedSessionId] = useState(
+    () => searchParams.get("session_id") || "",
+  );
+  const [globalServiceEvents, setGlobalServiceEvents] = useState([]);
+  const [globalEventsLoading, setGlobalEventsLoading] = useState(false);
+  const [globalEventsError, setGlobalEventsError] = useState(null);
+  const globalEventsRequest = useRef(0);
+  const selectedSessionIdRef = useRef(selectedSessionId);
+  selectedSessionIdRef.current = selectedSessionId;
   const isSuper = Boolean(user?.is_supreme_admin) || normalizeRole(user?.role) === "superadmin";
+  const isServiceTarget = reportType === "service_target";
+  const selectedGlobalEvent = globalServiceEvents.find(
+    (event) => event.session_id === selectedSessionId,
+  );
   const params = useMemo(() => ({
     ...(periodValue.isCustom && periodValue.start_date && periodValue.end_date
       ? { start_date: periodValue.start_date, end_date: periodValue.end_date }
@@ -54,13 +69,24 @@ const location = useLocation();
     campus: searchParams.get("campus") || undefined,
     organization: searchParams.get("organization") || searchParams.get("org") || organization || undefined,
     gender: gender || undefined,
-  }), [periodValue, gender, organization, searchParams]);
+    ...(isServiceTarget && selectedGlobalEvent
+      ? {
+          session_id: selectedGlobalEvent.session_id,
+          actuals_service: getServiceForDate(
+            selectedGlobalEvent.date || selectedGlobalEvent.session_date,
+          ),
+        }
+      : {}),
+  }), [periodValue, gender, organization, searchParams, isServiceTarget, selectedGlobalEvent]);
+
+  const reportStart = envelope?.meta?.period?.start || "";
+  const reportEnd = envelope?.meta?.period?.end || "";
 
   // Mirror the selection into the URL so drill-down links (and the dashboard's links) keep it.
   useEffect(() => {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      ["period", "start_date", "end_date", "custom", "gender"].forEach((key) => next.delete(key));
+      ["period", "start_date", "end_date", "custom", "gender", "session_id", "actuals_service"].forEach((key) => next.delete(key));
       if (periodValue.isCustom) {
         next.set("custom", "true");
         if (periodValue.start_date) next.set("start_date", periodValue.start_date);
@@ -69,9 +95,10 @@ const location = useLocation();
         next.set("period", periodValue.period);
       }
       if (gender) next.set("gender", gender);
+      if (isServiceTarget && selectedSessionId) next.set("session_id", selectedSessionId);
       return next;
     }, { replace: true });
-  }, [periodValue, gender, setSearchParams]);
+  }, [periodValue, gender, isServiceTarget, selectedSessionId, setSearchParams]);
 
   useEffect(() => {
     let active = true;
@@ -100,6 +127,63 @@ const location = useLocation();
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [authFetch, catalog, params, periodValue, reportType]);
+
+  useEffect(() => {
+    const requestId = globalEventsRequest.current + 1;
+    globalEventsRequest.current = requestId;
+    if (!isServiceTarget || !reportStart || !reportEnd) {
+      setGlobalServiceEvents([]);
+      setGlobalEventsLoading(false);
+      setGlobalEventsError(null);
+      return undefined;
+    }
+
+    let active = true;
+    setGlobalEventsLoading(true);
+    setGlobalEventsError(null);
+    const query = new URLSearchParams({
+      start_date: reportStart,
+      end_date: reportEnd,
+      is_global: "true",
+      limit: "500",
+    });
+    authFetch(`${API_BASE}/events/eventsdata?${query.toString()}`)
+      .then(async (response) => {
+        if (!response.ok) {
+          let message = "Failed to load global services";
+          try {
+            const data = await response.json();
+            message = data.detail || message;
+          } catch { /* ignore */ }
+          throw new Error(message);
+        }
+        return response.json();
+      })
+      .then((data) => {
+        if (!active || globalEventsRequest.current !== requestId) return;
+        const events = filterGlobalServiceEvents(data.events || [], reportStart, reportEnd);
+        setGlobalServiceEvents(events);
+        if (
+          selectedSessionIdRef.current &&
+          !events.some((event) => event.session_id === selectedSessionIdRef.current)
+        ) {
+          setSelectedSessionId("");
+        }
+      })
+      .catch((requestError) => {
+        if (!active || globalEventsRequest.current !== requestId) return;
+        setGlobalServiceEvents([]);
+        setGlobalEventsError(requestError.message || "Failed to load global services");
+        setSelectedSessionId("");
+      })
+      .finally(() => {
+        if (active && globalEventsRequest.current === requestId) {
+          setGlobalEventsLoading(false);
+        }
+      });
+
+    return () => { active = false; };
+  }, [authFetch, isServiceTarget, reportStart, reportEnd]);
 
   const runExport = async (format) => {
     setExporting(format);
@@ -180,7 +264,39 @@ const location = useLocation();
       </Stack>
 
       <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ mb: 2 }}>
-        <PeriodPicker value={periodValue} onChange={(next) => setPeriodValue((previous) => ({ ...previous, ...next }))} resolvedLabel={envelope?.meta?.period?.label} />
+        <PeriodPicker
+          value={periodValue}
+          onChange={(next) => {
+            setSelectedSessionId("");
+            setPeriodValue((previous) => ({ ...previous, ...next }));
+          }}
+          resolvedLabel={envelope?.meta?.period?.label}
+        />
+        {isServiceTarget && (
+          <TextField
+            select
+            size="small"
+            label="Global service"
+            value={selectedSessionId}
+            onChange={(event) => setSelectedSessionId(event.target.value)}
+            disabled={globalEventsLoading || globalServiceEvents.length === 0}
+            sx={{ minWidth: 280 }}
+            inputProps={{ "data-testid": "service-target-global-event" }}
+          >
+            <MenuItem value="">
+              {globalEventsLoading ? "Loading services..." : "Select a global service"}
+            </MenuItem>
+            {globalServiceEvents.map((event) => {
+              const date = event.date || event.session_date;
+              const service = getServiceForDate(date);
+              return (
+                <MenuItem key={event.session_id} value={event.session_id}>
+                  {`${date} - ${service === "friday" ? "Friday Service" : "Sunday Service"} - ${event.eventName || "Global event"}`}
+                </MenuItem>
+              );
+            })}
+          </TextField>
+        )}
         {selectedReport?.report_type === "twelve_tasks" && (
           <Box sx={{ mt: 1 }}>
             <TextField
@@ -199,6 +315,16 @@ const location = useLocation();
           </Box>
         )}
       </Stack>
+      {isServiceTarget && globalEventsError && (
+        <Alert severity="error" sx={{ mb: 2 }} data-testid="service-target-events-error">
+          {globalEventsError}
+        </Alert>
+      )}
+      {isServiceTarget && !globalEventsLoading && !globalEventsError && reportStart && globalServiceEvents.length === 0 && (
+        <Alert severity="info" sx={{ mb: 2 }} data-testid="service-target-events-empty">
+          No Friday or Sunday global services were found in this report period.
+        </Alert>
+      )}
       {isSuper && selectedReport?.implemented && <TextField
         size="small"
         label="Organization"

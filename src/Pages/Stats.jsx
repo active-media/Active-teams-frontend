@@ -3109,11 +3109,19 @@ const StatsDashboard = () => {
 </Dialog>
 
         {activeTab === 3 && canViewStaffIntern && (
-          <StaffInternStatistics
-            authFetch={authFetch}
-            currentUser={user}
-            backendUrl={BACKEND_URL}
-          />
+          <Paper
+            sx={{
+              p: getResponsiveValue({ xs: 1, sm: 1.5, md: 2, lg: 2, xl: 2 }),
+              borderRadius: 2,
+              boxShadow: 1,
+            }}
+          >
+            <StaffInternStatistics
+              authFetch={authFetch}
+              currentUser={user}
+              backendUrl={BACKEND_URL}
+            />
+          </Paper>
         )}
 
     </Container>

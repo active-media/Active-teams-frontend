@@ -17,6 +17,81 @@ export const SERVICE_LABELS = {
   sunday: "Sunday Service",
 };
 
+const formatLocalDate = (value) => {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+export const getCurrentWeekDateRange = (referenceDate = new Date()) => {
+  const start = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
+  );
+  const weekdayOffset = (start.getDay() + 6) % 7;
+  start.setDate(start.getDate() - weekdayOffset);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 6);
+  return { start: formatLocalDate(start), end: formatLocalDate(end) };
+};
+
+export const getServiceForDate = (dateString) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateString || ""));
+  if (!match) return null;
+  const weekday = new Date(Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  ));
+  if (
+    weekday.getUTCFullYear() !== Number(match[1]) ||
+    weekday.getUTCMonth() !== Number(match[2]) - 1 ||
+    weekday.getUTCDate() !== Number(match[3])
+  ) return null;
+  const day = weekday.getUTCDay();
+  if (day === 5) return "friday";
+  if (day === 0) return "sunday";
+  return null;
+};
+
+export const getWeekIdentifierForDate = (dateString) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateString || ""));
+  if (!match) return "";
+  const date = new Date(Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  ));
+  const weekday = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - weekday + 3);
+  const year = date.getUTCFullYear();
+  const firstThursday = new Date(Date.UTC(year, 0, 4));
+  const week = 1 + Math.round((date - firstThursday) / 604800000);
+  return `${year}-W${String(week).padStart(2, "0")}`;
+};
+
+export const filterGlobalServiceEvents = (events = [], startDate, endDate) =>
+  events
+    .filter((event) => {
+      const date = event?.date || event?.session_date || "";
+      const isGlobal = event?.isGlobal === true || event?.isGlobal === "true";
+      return (
+        isGlobal &&
+        Boolean(event?.session_id) &&
+        date >= startDate &&
+        date <= endDate &&
+        Boolean(getServiceForDate(date))
+      );
+    })
+    .sort((a, b) => {
+      const dateOrder = String(a.date || a.session_date).localeCompare(
+        String(b.date || b.session_date),
+      );
+      return dateOrder || String(a.eventName || "").localeCompare(String(b.eventName || ""));
+    });
+
 /**
  * Normalise a role string so `leader@12`, `Leader At 12`, `leader_at_12` and
  * `leaderAt12` all collapse to the same token.
