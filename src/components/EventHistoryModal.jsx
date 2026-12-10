@@ -370,8 +370,23 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
           {TAB_LABELS[activeTab]} · {filteredData.length} shown
         </Typography>
         </Box>
+        {
+
+        isSmDown?(
+<Card variant="outlined" sx={{ boxShadow: 0, minWidth: 90,height: 60, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
+              <CardContent sx={{ p: 1.4, '&:last-child': { pb:0.4 } }}>
+                <Typography variant="h5" sx={{ fontWeight: 700, color: 'primary.main', lineHeight: 0.3 }}>
+                  {headcount ?? '—'}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {headcount == null ? 'Headcount · not recorded' : 'Headcount'}
+                </Typography>
+              </CardContent>
+            </Card>
+        ): (
+
            <Box sx={{ mb: 2, display: 'flex' }}>
-            <Card variant="outlined" sx={{ boxShadow: 0, minWidth: 160 }}>
+            <Card variant="outlined" sx={{ boxShadow: 0, minWidth: 160,height: 60, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
               <CardContent sx={{ p: 1.4, '&:last-child': { pb:0.4 } }}>
                 <Typography variant="h5" sx={{ fontWeight: 700, color: 'primary.main', lineHeight: 0.3 }}>
                   {headcount ?? '—'}
@@ -382,6 +397,8 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
               </CardContent>
             </Card>
           </Box>
+        )
+        }
       </DialogTitle>
 
       <DialogContent dividers sx={{ maxHeight: isSmDown ? 420 : 540, overflowY: 'auto', p: isSmDown ? 1 : 2 }}>

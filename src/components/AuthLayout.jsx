@@ -11,7 +11,7 @@ import styles from "../styles/AuthPage.module.css";
 // the route changes — the shell, logo and media panel never remount,
 // which is what lets the two sides slide instead of jump-cutting.
 // Static image shown while the video loads (and if it fails to load).
-const MEDIA_FALLBACK = "/banner.jpg";
+const MEDIA_FALLBACK = "/home.jpg";
 
 const AuthPage = ({ mode, setMode }) => {
   const location = useLocation();
@@ -81,7 +81,7 @@ const AuthPage = ({ mode, setMode }) => {
             ) : (
               <video
                 className={styles.authVideo}
-                src="/active%20teams.mp4"
+                src="/active%20teas.mp4"
                 poster={MEDIA_FALLBACK}
                 autoPlay
                 loop

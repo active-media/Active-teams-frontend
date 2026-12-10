@@ -1992,6 +1992,8 @@ export default function DailyTasks() {
               <MapPin size={16} />
               Visit Task
             </button>
+            {
+              isAdmin && (
             <button
               className="dt-btn dt-btn--teal"
               onClick={() => {
@@ -2001,7 +2003,8 @@ export default function DailyTasks() {
             >
               <Plus size={16} />
               New Task Type
-            </button>
+            </button>)
+            }
           </div>
         </div>
 
