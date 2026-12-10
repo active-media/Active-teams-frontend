@@ -8,16 +8,17 @@ import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
 import { AuthContext } from "../contexts/AuthContext";
 import { API_BASE } from "../api/config";
 import { createSchedule, deleteSchedule, getCatalog, getSchedules, updateSchedule } from "../api/reportingApi";
-import { SCHEDULE_FORMATS, SCHEDULE_FREQUENCIES, WEEKDAYS, getReportTitle } from "../features/reporting/constants";
+import { SCHEDULE_FORMATS, SCHEDULE_FREQUENCIES, SCHEDULE_TIMES, WEEKDAYS, formatScheduleTime, getReportTitle, scheduleTimeOptions } from "../features/reporting/constants";
 import { ReportErrorState } from "../features/reporting/components/ReportStates";
 
-const emptyForm = { report_type: "", frequency: "weekly", weekday: "monday", day_of_month: 1, time: "07:00", format: "pdf", recipients: "", selectedUser: null, scopeOwner: null };
+const emptyForm = { report_type: "", frequency: "weekly", weekday: "monday", day_of_month: 1, time: SCHEDULE_TIMES[0], format: "pdf", recipients: "", selectedUser: null };
 const titleCase = (value = "") => value.charAt(0).toUpperCase() + value.slice(1);
 
 function scheduleSummary(schedule) {
-  if (schedule.frequency === "daily") return `Daily at ${schedule.time}`;
-  if (schedule.frequency === "weekly") return `Weekly on ${titleCase(schedule.weekday)} at ${schedule.time}`;
-  return `Monthly on day ${schedule.day_of_month} at ${schedule.time}`;
+  const time = formatScheduleTime(schedule.time);
+  if (schedule.frequency === "daily") return `Daily at ${time}`;
+  if (schedule.frequency === "weekly") return `Weekly on ${titleCase(schedule.weekday)} at ${time}`;
+  return `Monthly on day ${schedule.day_of_month} at ${time}`;
 }
 
 export default function ScheduledReports() {
@@ -104,7 +105,7 @@ export default function ScheduledReports() {
       frequency: schedule.frequency,
       weekday: schedule.weekday || "monday",
       day_of_month: schedule.day_of_month || 1,
-      time: schedule.time || "07:00",
+      time: schedule.time || SCHEDULE_TIMES[0],
       format: schedule.format,
       recipients: schedule.recipients.join(", "),
       selectedUser,
@@ -225,7 +226,7 @@ export default function ScheduledReports() {
           </TextField>
           {form.frequency === "weekly" && <TextField select label="Weekday" value={form.weekday} onChange={(event) => setForm((previous) => ({ ...previous, weekday: event.target.value }))}>{WEEKDAYS.map((day) => <MenuItem key={day} value={day}>{titleCase(day)}</MenuItem>)}</TextField>}
           {form.frequency === "monthly" && <TextField type="number" label="Day of month" value={form.day_of_month} inputProps={{ min: 1, max: 28 }} onChange={(event) => setForm((previous) => ({ ...previous, day_of_month: event.target.value }))} />}
-          <TextField type="time" label="Time" value={form.time} InputLabelProps={{ shrink: true }} onChange={(event) => setForm((previous) => ({ ...previous, time: event.target.value }))} />
+          <TextField select label="Time" value={form.time} onChange={(event) => setForm((previous) => ({ ...previous, time: event.target.value }))}>{scheduleTimeOptions(form.time).map((time) => <MenuItem key={time} value={time}>{formatScheduleTime(time)}</MenuItem>)}</TextField>
           <TextField select label="Format" value={form.format} onChange={(event) => setForm((previous) => ({ ...previous, format: event.target.value }))}>{SCHEDULE_FORMATS.map((format) => <MenuItem key={format} value={format}>{format.toUpperCase()}</MenuItem>)}</TextField>
           <Autocomplete
             options={users.filter((user) => user.email)}

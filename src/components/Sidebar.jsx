@@ -39,6 +39,7 @@ import { useState, useEffect, useContext, useRef } from 'react';
 import { AuthContext } from '../contexts/AuthContext';
 import { normalizeRole, SYSTEM_ROLES, ROLE_HIERARCHY } from '../utils/roleNormalizer';
 import { API_BASE } from '../api/config';
+import { isSupremeAdminUser } from '../utils/roleAccess';
 import logo from "../assets/active-teams.png"
 
 const BODY = "'Figtree', system-ui, sans-serif";
@@ -283,7 +284,7 @@ export default function Sidebar({ mode, setMode, installPromptEvent, onInstallPr
       }
 
       const userRole = normalizeRole(user?.role);
-      const isSupremeAdmin = user?.is_supreme_admin || user?.email === "tkgenia1234@gmail.com";
+      const isSupremeAdmin = isSupremeAdminUser(user);
       const isCustomRole = !SYSTEM_ROLES.includes(normalizeRole(userRole));
 
       if (isSupremeAdmin) {

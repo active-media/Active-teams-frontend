@@ -31,6 +31,31 @@ import { toast } from 'react-toastify';
 
 const TAB_LABELS = ['Attendees', 'New People', 'Consolidations'];
 
+// Backend rows sometimes contain the literal strings "null"/"undefined"
+// instead of an empty value. Treat those (and blanks) as missing leaders.
+const NULL_LEADER_VALUES = new Set(['null', 'undefined']);
+
+const isMissingLeader = (value) => {
+  if (value == null) return true;
+  const text = String(value).trim();
+  return !text || NULL_LEADER_VALUES.has(text.toLowerCase());
+};
+
+const hasLeaderValue = (value) =>
+  value != null && String(value).trim() !== '';
+
+const displayLeader = (value, fallback = '-') =>
+  isMissingLeader(value) ? fallback : String(value).trim();
+
+// Prefer the first key that actually holds a leader. Table rows use the
+// `leader_at_*` naming while search/mobile/export use `leader*`.
+const getLeader = (item, keys, fallback = '-') => {
+  for (const key of keys) {
+    if (!isMissingLeader(item?.[key])) return String(item[key]).trim();
+  }
+  return fallback;
+};
+
 const buildDisplayName = (item = {}) => {
   const first = item.name || item.person_name || '';
   const last = item.surname || item.person_surname || '';
@@ -174,9 +199,9 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
           item.phone || '',
           item.gender || '',
           item.invitedBy || item.invited_by || '',
-          item.leader1 || '',
-          item.leader12 || '',
-          item.leader144 || '',
+          getLeader(item, ['leader1', 'leader_at_1'], ''),
+          getLeader(item, ['leader12', 'leader_at_12'], ''),
+          getLeader(item, ['leader144', 'leader_at_144'], ''),
         ];
       }
 
@@ -189,9 +214,9 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
           item.decision_type || item.consolidation_type || '',
           item.assigned_to || item.assignedTo || '',
           item.status || '',
-          item.leader1 || '',
-          item.leader12 || '',
-          item.leader144 || '',
+          getLeader(item, ['leader1', 'leader_at_1'], ''),
+          getLeader(item, ['leader12', 'leader_at_12'], ''),
+          getLeader(item, ['leader144', 'leader_at_144'], ''),
         ];
       }
 
@@ -200,9 +225,9 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
         item.surname || '',
         item.email || '',
         item.phone || '',
-        item.leader1 || '',
-        item.leader12 || '',
-        item.leader144 || '',
+        getLeader(item, ['leader1', 'leader_at_1'], ''),
+        getLeader(item, ['leader12', 'leader_at_12'], ''),
+        getLeader(item, ['leader144', 'leader_at_144'], ''),
       ];
     });
 
@@ -261,13 +286,13 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
             <Typography variant="body2" color="text.secondary">📞 {item.phone || item.person_phone || '—'}</Typography>
           )}
 
-          {(item.leader1 || item.leader12 || item.leader144) && (
+          {(hasLeaderValue(item.leader1) || hasLeaderValue(item.leader12) || hasLeaderValue(item.leader144)) && (
             <>
               <Divider sx={{ my: 0.5 }} />
               <Stack direction="row" spacing={0.5} flexWrap="wrap" gap={0.5}>
-                {item.leader1 && <Chip label={`@1: ${item.leader1}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
-                {item.leader12 && <Chip label={`@12: ${item.leader12}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
-                {item.leader144 && <Chip label={`@144: ${item.leader144}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(item.leader1) && <Chip label={`@1: ${displayLeader(item.leader1)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(item.leader12) && <Chip label={`@12: ${displayLeader(item.leader12)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(item.leader144) && <Chip label={`@144: ${displayLeader(item.leader144)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
               </Stack>
             </>
           )}
@@ -295,9 +320,9 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
       </TableCell>
       <TableCell>{item.email || item.person_email || '—'}</TableCell>
       <TableCell>{item.phone || item.person_phone || '—'}</TableCell>
-      <TableCell>{item.leader_at_1 || '—'}</TableCell>
-      <TableCell>{item.leader_at_12 || '—'}</TableCell>
-      <TableCell>{item.leader_at_144 || '—'}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_1', 'leader1'])}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_12', 'leader12'])}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_144', 'leader144'])}</TableCell>
       {activeTab === 2 && (
         <>
           <TableCell>{item.decision_type || item.consolidation_type || '—'}</TableCell>
