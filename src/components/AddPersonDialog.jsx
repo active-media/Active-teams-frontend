@@ -394,6 +394,7 @@ export default function AddPersonDialog({
   open, onClose, onSave, formData, setFormData,
   isEdit = false, personId = null, editingPersonObject = null,
   currentSessionId = null,
+  zIndex,
 }) {
   const { authFetch, user } = useContext(AuthContext);
   const theme = useTheme();
@@ -723,6 +724,7 @@ export default function AddPersonDialog({
     <Dialog
       open={open} onClose={handleClose} maxWidth="md" fullWidth
       disableEscapeKeyDown={isSubmitting}
+      sx={zIndex ? { zIndex } : undefined}
       PaperProps={{
         sx: {
           borderRadius: "18px",
@@ -746,6 +748,9 @@ export default function AddPersonDialog({
             </Box>
           )}
         </Box>
+         <Typography sx={{ mr: "auto", fontSize: "0.8125rem", color: tokens.mute, fontFamily: BODY }}>
+          {isEdit && !hasChanges ? "Change something to enable Update" : "Fill in every field marked *"}
+        </Typography>
       </DialogTitle>
 
       <DialogContent sx={{ p: "8px 20px 16px", overflowY: "auto" }}>
@@ -921,9 +926,7 @@ export default function AddPersonDialog({
       </DialogContent>
 
       <DialogActions sx={{ p: "12px 20px", borderTop: `1px solid ${tokens.line}`, gap: 1 }}>
-        <Typography sx={{ mr: "auto", fontSize: "0.8125rem", color: tokens.mute, fontFamily: BODY }}>
-          {isEdit && !hasChanges ? "Change something to enable Update" : "Fill in every field marked *"}
-        </Typography>
+       
         <Button onClick={handleClose} disabled={isSubmitting} sx={{ ...outlinedBtnSx(tokens), minWidth: 96 }}>
           Cancel
         </Button>
