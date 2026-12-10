@@ -48,6 +48,19 @@ const GEOAPIFY_COUNTRY_CODE = (
   import.meta.env.VITE_GEOAPIFY_COUNTRY_CODE || "za"
 ).toLowerCase();
 
+// Backend records sometimes carry the literal strings "null"/"undefined"
+// instead of an empty leader value. Treat those (and blanks) as missing.
+const NULL_LEADER_VALUES = new Set(["null", "undefined"]);
+
+const isMissingLeader = (value) => {
+  if (value == null) return true;
+  const text = String(value).trim();
+  return !text || NULL_LEADER_VALUES.has(text.toLowerCase());
+};
+
+const displayLeader = (value, fallback = "-") =>
+  isMissingLeader(value) ? fallback : String(value).trim();
+
 const AddPersonToEvents = ({ isOpen, onClose, onPersonAdded }) => {
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === "dark";
@@ -703,9 +716,9 @@ const AddPersonToEvents = ({ isOpen, onClose, onPersonAdded }) => {
                           }}
                         >
                           {person.email || person.phone || "No contact info"}
-                          {person.leader1 && (
+                          {!isMissingLeader(person.leader1) && (
                             <div style={{ marginTop: "2px", fontSize: "11px" }}>
-                              L@1: {person.leader1}
+                              L@1: {displayLeader(person.leader1)}
                             </div>
                           )}
                         </div>
@@ -1581,8 +1594,8 @@ const AttendanceModal = ({
   // ─── NEW: Helper to resolve which leader gets the consolidation task ───
   // Uses leader144 if available, falls back to leader12
   const resolveAssignedTo = (person) => {
-    const leader144 = person.leader144?.trim() || "";
-    const leader12 = person.leader12?.trim() || "";
+    const leader144 = displayLeader(person.leader144, "");
+    const leader12 = displayLeader(person.leader12, "");
     if (leader144 && leader144 !== leader12) {
       return leader144;
     }
@@ -1642,12 +1655,12 @@ const AttendanceModal = ({
 
     // Also consider flat leader fields if the structured array is empty
     if (leaders.length === 0) {
-      if (person.leader144 && person.leader144.trim())
-        leaders.push({ level: 144, name: person.leader144.trim() });
-      if (person.leader12 && person.leader12.trim())
-        leaders.push({ level: 12, name: person.leader12.trim() });
-      if (person.leader1 && person.leader1.trim())
-        leaders.push({ level: 1, name: person.leader1.trim() });
+      if (!isMissingLeader(person.leader144))
+        leaders.push({ level: 144, name: displayLeader(person.leader144) });
+      if (!isMissingLeader(person.leader12))
+        leaders.push({ level: 12, name: displayLeader(person.leader12) });
+      if (!isMissingLeader(person.leader1))
+        leaders.push({ level: 1, name: displayLeader(person.leader1) });
     }
 
     if (leaders.length === 0) {
@@ -1780,7 +1793,7 @@ const AttendanceModal = ({
       event_id: eventId || "",
       source: "cell_consolidation",
       leaders: [person.leader12, person.leader144].filter(
-        (l) => l && l.trim() !== "",
+        (l) => !isMissingLeader(l),
       ),
       notes: "",
       person_id: person.person_id || person.id,
@@ -1855,8 +1868,8 @@ const AttendanceModal = ({
       email: person.email || "",
       phone: person.phone || "",
       number: person.phone || "",
-      leader12: person.leader12 || "",
-      leader144: person.leader144 || "",
+      leader12: displayLeader(person.leader12, ""),
+      leader144: displayLeader(person.leader144, ""),
     };
 
     if (isCheckedIn) {
@@ -3485,8 +3498,8 @@ const AttendanceModal = ({
             "Event Date": event?.date || "N/A",
             Name: person.fullName || "N/A",
             Email: person.email || "N/A",
-            "Leader @12": person.leader12 || "N/A",
-            "Leader @144": person.leader144 || "N/A",
+            "Leader @12": displayLeader(person.leader12, "N/A"),
+            "Leader @144": displayLeader(person.leader144, "N/A"),
             Phone: person.phone || "N/A",
             Decision: decisionTypes[id] || "N/A",
             Status: didNotMeet
@@ -4888,10 +4901,10 @@ const AttendanceModal = ({
                               {isActiveTeams ? (
                                 <>
                                   <td style={styles.td}>
-                                    {person.leader12 || ""}
+                                    {displayLeader(person.leader12)}
                                   </td>
                                   <td style={styles.td}>
-                                    {person.leader144 || ""}
+                                    {displayLeader(person.leader144)}
                                   </td>
                                 </>
                               ) : (
@@ -5426,7 +5439,7 @@ const AttendanceModal = ({
                                       }}
                                     >
                                       {leaderFieldLabel("leader12")}:{" "}
-                                      {person.leader12 || "—"}
+                                      {displayLeader(person.leader12)}
                                     </div>
                                     <div
                                       style={{
@@ -5435,7 +5448,7 @@ const AttendanceModal = ({
                                       }}
                                     >
                                       {leaderFieldLabel("leader144")}:{" "}
-                                      {person.leader144 || "—"}
+                                      {displayLeader(person.leader144)}
                                     </div>
                                   </>
                                 ) : (
@@ -5599,10 +5612,10 @@ const AttendanceModal = ({
                                 {isActiveTeams ? (
                                   <>
                                     <td style={styles.td}>
-                                      {person.leader12 || "—"}
+                                      {displayLeader(person.leader12)}
                                     </td>
                                     <td style={styles.td}>
-                                      {person.leader144 || "—"}
+                                      {displayLeader(person.leader144)}
                                     </td>
                                   </>
                                 ) : (
