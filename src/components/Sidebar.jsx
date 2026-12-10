@@ -105,13 +105,13 @@ const allMenuItems = [
   { 
     label: 'REPORTING', 
     divider: true, 
-    roles: ['admin'] 
+    roles: ['admin', 'leader', 'leaderat12'] 
   },
   { 
     label: 'Reports', 
     path: '/reports', 
     icon: Description, 
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   { 
@@ -125,14 +125,14 @@ const allMenuItems = [
     label: 'Reporting Dashboard', 
     path: '/reporting/dashboard', 
     icon: BarChart, 
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   {
     label: 'Report History',
     path: '/reporting/history',
     icon: AccessTime,
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   { 
