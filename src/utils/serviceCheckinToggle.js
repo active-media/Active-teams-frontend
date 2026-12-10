@@ -91,37 +91,173 @@ export function hasStatus(status) {
   return status !== "failure";
 }
 
-export function mergeFreshPersonData(entry, person) {
+function firstValue(...values) {
+  for (const value of values) {
+    if (value !== undefined && value !== null && String(value).trim() !== "") {
+      return value;
+    }
+  }
+  return "";
+}
+
+function findPersonForEntry(entry, peopleById) {
+  if (!entry || !peopleById || typeof peopleById.get !== "function") return null;
+  const keys = [
+    entry.person_id,
+    entry.mongo_person_id,
+    entry.personId,
+    entry._id,
+    entry.id,
+  ];
+  for (const key of keys) {
+    if (!key) continue;
+    const match = peopleById.get(key);
+    if (match) return match;
+  }
+  const email = String(entry.email || entry.Email || entry.person_email || "")
+    .toLowerCase()
+    .trim();
+  if (!email) return null;
+  if (peopleById.get(email)) return peopleById.get(email);
+  for (const person of peopleById.values()) {
+    if (String(person?.email || "").toLowerCase().trim() === email) return person;
+  }
+  return null;
+}
+
+function findNewPersonForEntry(entry, newPeople, newPeopleById) {
+  if (!entry || !newPeopleById) return null;
+  const keys = [
+    entry.person_id,
+    entry.mongo_person_id,
+    entry.personId,
+    entry._id,
+    entry.id,
+  ];
+  for (const key of keys) {
+    if (!key) continue;
+    const match = newPeopleById.get(key);
+    if (match) return match;
+  }
+  const email = String(entry.email || entry.Email || entry.person_email || "")
+    .toLowerCase()
+    .trim();
+  if (!email) return null;
+  if (newPeopleById.get(email)) return newPeopleById.get(email);
+  for (const person of newPeople || []) {
+    if (String(person?.email || "").toLowerCase().trim() === email) return person;
+  }
+  return null;
+}
+
+export function mergeFreshPersonData(entry, person, newPerson) {
+  const source = entry || {};
   const fp = person || {};
+  const np = newPerson || {};
+  const resolvedId = firstValue(
+    source.person_id,
+    source.mongo_person_id,
+    fp.person_id,
+    fp._id,
+    source.id,
+    source._id,
+  );
+  const name = firstValue(fp.name, np.name, source.name);
+  const surname = firstValue(fp.surname, np.surname, source.surname);
+  const fullName =
+    firstValue(source.full_name, np.full_name, fp.fullName) ||
+    `${name} ${surname}`.trim();
   return {
-    ...entry,
+    ...source,
+    ...np,
     ...fp,
-    name: fp.name || entry.name || "",
-    surname: fp.surname || entry.surname || "",
-    email: fp.email || entry.email || "",
-    phone: fp.phone || entry.phone || "",
-    leader1: fp.leader1 || entry.leader1 || "",
-    leader12: fp.leader12 || entry.leader12 || "",
-    leader144: fp.leader144 || entry.leader144 || "",
-    id: entry.id || entry._id,
-    _id: entry.id || entry._id,
+    name,
+    surname,
+    full_name: fullName,
+    fullName,
+    email: firstValue(fp.email, np.email, source.email, source.Email, source.person_email),
+    phone: firstValue(fp.phone, np.phone, source.phone, source.Number, source.number),
+    leader1: firstValue(
+      fp.leader1,
+      source.leader1,
+      source.leader_at_1,
+      source["Leader @1"],
+      source["Leader at 1"],
+    ),
+    leader12: firstValue(
+      fp.leader12,
+      source.leader12,
+      source.leader_at_12,
+      source["Leader @12"],
+      source["Leader at 12"],
+    ),
+    leader144: firstValue(
+      fp.leader144,
+      source.leader144,
+      source.leader_at_144,
+      source["Leader @144"],
+      source["Leader at 144"],
+    ),
+    gender: firstValue(fp.gender, np.gender, source.gender, source.Gender),
+    invitedBy: firstValue(
+      fp.invitedBy,
+      np.invitedBy,
+      np.invited_by,
+      source.invitedBy,
+      source.invited_by,
+      source.InvitedBy,
+    ),
+    id: resolvedId || source.id || source._id,
+    _id: resolvedId || source._id || source.id,
   };
 }
 
-export function newPeopleFromPresent(presentAttendees, peopleById, newSet, todayKey) {
+export function newPeopleFromPresent(presentAttendees, peopleById, newSet, todayKey, newPeople) {
   if (!Array.isArray(presentAttendees)) return [];
   const tk = todayKey || saTodayKey();
+  const newPeopleList = Array.isArray(newPeople) ? newPeople : [];
+  const newPeopleById = new Map();
+  newPeopleList.forEach((person) => {
+    [person?.person_id, person?.mongo_id, person?._id, person?.id].forEach((key) => {
+      if (key) newPeopleById.set(key, person);
+    });
+    const email = String(person?.email || "").toLowerCase().trim();
+    if (email) newPeopleById.set(email, person);
+  });
   return presentAttendees
-    .map((a) => mergeFreshPersonData(a, peopleById && peopleById.get ? peopleById.get(a.id || a._id) : null))
+    .map((entry) =>
+      mergeFreshPersonData(
+        entry,
+        findPersonForEntry(entry, peopleById),
+        findNewPersonForEntry(entry, newPeopleList, newPeopleById),
+      ),
+    )
     .filter((p) => (newSet ? isNewInSet(p, newSet) : isNewToday(p, tk)));
+}
+
+const IDENTITY_KEYS = [
+  "id",
+  "_id",
+  "person_id",
+  "Person_id",
+  "personId",
+  "mongo_id",
+  "mongo_person_id",
+  "mongoId",
+];
+
+function identityIds(entry) {
+  if (!entry) return [];
+  return IDENTITY_KEYS.map((key) => entry[key]).filter(
+    (value) => value !== undefined && value !== null && String(value).trim() !== "",
+  );
 }
 
 export function newIdentitySet(entries) {
   const ids = new Set();
   const emails = new Set();
   (Array.isArray(entries) ? entries : []).forEach((e) => {
-    const id = getEntryId(e);
-    if (id) ids.add(id);
+    identityIds(e).forEach((id) => ids.add(String(id)));
     const email = String(e.email || e.Email || e.person_email || "").toLowerCase().trim();
     if (email) emails.add(email);
   });
@@ -130,7 +266,10 @@ export function newIdentitySet(entries) {
 
 export function isNewInSet(person, newSet) {
   if (!person || !newSet) return false;
-  const id = String(person._id || person.id || "").trim();
-  const email = String(person.email || "").toLowerCase().trim();
-  return (id && newSet.ids.has(id)) || (email && newSet.emails.has(email));
+  const matchedById = identityIds(person).some((id) => newSet.ids.has(String(id)));
+  if (matchedById) return true;
+  const email = String(person.email || person.Email || person.person_email || "")
+    .toLowerCase()
+    .trim();
+  return Boolean(email && newSet.emails.has(email));
 }

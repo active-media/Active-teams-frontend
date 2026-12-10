@@ -262,7 +262,7 @@ const EventHistory = React.memo(function EventHistory({
             py: isSm ? 0.4 : 0.6,
           }}
         >
-          View Event Stats
+          {isSm ? "View Stats" : "View Event Stats"}
         </Button>
       ),
     });
