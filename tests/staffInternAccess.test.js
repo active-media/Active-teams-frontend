@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   canAccessStaffIntern,
   canManageStaffInternTargets,
+  filterGlobalServiceEvents,
+  getCurrentWeekDateRange,
+  getServiceForDate,
+  getWeekIdentifierForDate,
   isStaffInternSuperAdmin,
 } from '../src/utils/staffIntern.js';
 
@@ -79,4 +83,34 @@ test('supreme admin detection uses the flag, the role and the known e-mail', () 
     isStaffInternSuperAdmin({ role: 'leader', email: 'someone@example.test' }),
     false,
   );
+});
+
+test('the default service date range is the full Monday-Sunday week', () => {
+  assert.deepEqual(
+    getCurrentWeekDateRange(new Date(2026, 11, 10)),
+    { start: '2026-12-07', end: '2026-12-13' },
+  );
+});
+
+test('global service events are constrained to the selected range and target weekdays', () => {
+  const events = [
+    { session_id: 'sunday', date: '2026-12-13', isGlobal: true, eventName: 'Sunday' },
+    { session_id: 'friday', date: '2026-12-11', isGlobal: true, eventName: 'Friday' },
+    { session_id: 'monday', date: '2026-12-07', isGlobal: true, eventName: 'Monday' },
+    { session_id: 'outside', date: '2026-12-18', isGlobal: true, eventName: 'Outside' },
+    { session_id: 'local', date: '2026-12-11', isGlobal: false, eventName: 'Local' },
+  ];
+
+  assert.deepEqual(
+    filterGlobalServiceEvents(events, '2026-12-07', '2026-12-13')
+      .map((event) => event.session_id),
+    ['friday', 'sunday'],
+  );
+});
+
+test('service and ISO-week mapping use the event session date', () => {
+  assert.equal(getServiceForDate('2026-12-11'), 'friday');
+  assert.equal(getServiceForDate('2026-12-13'), 'sunday');
+  assert.equal(getServiceForDate('2026-12-10'), null);
+  assert.equal(getWeekIdentifierForDate('2027-01-01'), '2026-W53');
 });

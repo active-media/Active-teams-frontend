@@ -1003,7 +1003,7 @@ export default function AdminDashboard() {
                 {uniqueRoles.map(r => <MenuItem key={r} value={r}>{r} ({roleStats[r] || 0})</MenuItem>)}
               </Select>
             </FormControl>
-            <Button
+            {/* <Button
               variant="contained"
               startIcon={<AddIcon />}
               onClick={() => setShowAddUserModal(true)}
@@ -1011,7 +1011,7 @@ export default function AdminDashboard() {
               sx={{ boxShadow: 1, borderRadius: 2, whiteSpace: 'nowrap' }}
             >
               New User
-            </Button>
+            </Button> */}
           </Stack>
 
           {filteredUsers.length === 0 ? (
@@ -1364,7 +1364,7 @@ export default function AdminDashboard() {
         />
 
         {/* Supreme admin modal */}
-        <Dialog open={showSupremeAdminModal} onClose={() => !addingSupremeAdmin && setShowSupremeAdminModal(false)} maxWidth="xs" fullWidth fullScreen={isXsDown} PaperProps={{ sx: { borderRadius: { xs: 0, sm: 2 } } }}>
+        <Dialog open={showSupremeAdminModal} onClose={() => !addingSupremeAdmin && setShowSupremeAdminModal(false)} maxWidth="xs"   PaperProps={{ sx: { borderRadius: { xs: 0, sm: 2 } } }}>
           <DialogTitle><Typography variant="h6" fontWeight="bold">Add Supreme Admin</Typography></DialogTitle>
           <DialogContent>
             <Box sx={{ mt: 2 }}>
