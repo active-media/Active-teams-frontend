@@ -89,6 +89,8 @@ export default function AdminDashboard() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
   const [updatingRole, setUpdatingRole] = useState(false);
+  const [pendingRole, setPendingRole] = useState('');
+  const [roleChangeError, setRoleChangeError] = useState('');
   const [creatingUser, setCreatingUser] = useState(false);
   const [deletingUser, setDeletingUser] = useState(false);
   const [organizations, setOrganizations] = useState([]);
@@ -143,6 +145,9 @@ export default function AdminDashboard() {
   const uniqueRoles = useMemo(() => {
     const roles = new Set();
     users.forEach(u => { if (u.role) roles.add(u.role); });
+    const existing = Array.from(roles).map(r => r.toLowerCase());
+    if (!existing.includes('staff')) roles.add('staff');
+    if (!existing.includes('intern')) roles.add('intern');
     return Array.from(roles).sort();
   }, [users]);
 
@@ -396,9 +401,10 @@ export default function AdminDashboard() {
           name: userData.name, surname: userData.surname, email: userData.email,
           password: userData.password, phone_number: userData.phone_number,
           date_of_birth: userData.date_of_birth, address: userData.address,
-          gender: userData.gender, invitedBy: userData.invitedBy,
+          invitedBy: userData.invitedBy,
           leader12: userData.leader12, leader144: userData.leader144,
-          leader1728: userData.leader1728, stage: userData.stage || 'Win', role: userData.role
+          leader1728: userData.leader1728, stage: userData.stage || 'Win', role: userData.role,
+          organization: userData.organization || selectedOrg
         })
       });
       if (!res.ok) { const e = await res.json(); throw new Error(e.detail || 'Failed to create user'); }
@@ -413,27 +419,56 @@ export default function AdminDashboard() {
     finally { setCreatingUser(false); setLoading(false); }
   };
 
+  const openRoleModal = (user) => {
+    setSelectedUser(user);
+    setPendingRole('');
+    setRoleChangeError('');
+    setShowRoleModal(true);
+  };
+
+  const closeRoleModal = () => {
+    if (updatingRole) return;
+    setShowRoleModal(false);
+    setSelectedUser(null);
+    setPendingRole('');
+    setRoleChangeError('');
+  };
+
   const handleRoleChange = async (userId, newRole) => {
+    if (!newRole || newRole === selectedUser?.role) {
+      setRoleChangeError('Choose a different role to continue');
+      return;
+    }
     setUpdatingRole(true);
+    setRoleChangeError('');
     try {
       const res = await authFetch(`${API_BASE_URL}/admin/users/${userId}/role`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: newRole })
       });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.detail || 'Failed to update role'); }
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e.detail || 'Failed to update role');
+      }
       const u = users.find(x => x.id === userId);
-      addActivityLog('ROLE_UPDATED', `Updated ${u?.name}'s role to ${newRole}`);
+      addActivityLog('ROLE_UPDATED', `Updated ${u?.name}'s role from ${u?.role} to ${newRole}`);
       const updated = users.map(x => x.id === userId ? { ...x, role: newRole } : x);
       setUsers(updated); globalUsersData = updated;
-      setShowRoleModal(false); setSelectedUser(null);
-    } catch (e) { alert(e.message); }
-    finally { setUpdatingRole(false); }
+      setShowRoleModal(false);
+      setSelectedUser(null);
+      setPendingRole('');
+      setRoleChangeError('');
+    } catch (e) {
+      setRoleChangeError(e.message || 'Failed to update role');
+    } finally {
+      setUpdatingRole(false);
+    }
   };
 
-  // Super admin shortcut: promote a user to admin of the org currently being viewed
-  const handleMakeAdmin = async (user) => {
+  // Super admin shortcut: promote a user through the same verified role dialog
+  const handleMakeAdmin = (user) => {
     if (!isSupremeAdmin || !user || user.role === 'admin') return;
-    if (!window.confirm(`Make ${user.name} an admin of ${selectedOrg}?`)) return;
-    await handleRoleChange(user.id, 'admin');
+    openRoleModal(user);
+    setPendingRole('admin');
   };
 
   // A brand-new org may have no 'admin' role yet, so always offer it
@@ -609,12 +644,12 @@ export default function AdminDashboard() {
               <Chip label={getRoleDisplay(user.role)} color={getRoleColor(user.role)} size="small" />
               {user.phoneNumber && <Chip label={user.phoneNumber} variant="outlined" size="small" />}
               {user.createdAt && <Chip label={new Date(user.createdAt).toLocaleDateString()} variant="outlined" size="small" />}
-              {isSupremeAdmin && user.organization && <Chip label={user.organization} variant="outlined" size="small" sx={{ maxWidth: '100%' }} />}
+              <Chip label={user.organization || user.Organization || 'N/A'} variant="outlined" size="small" sx={{ maxWidth: '100%' }} />
             </Stack>
           </Box>
           <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
             <Tooltip title="Change Role">
-              <IconButton size="small" onClick={() => { setSelectedUser(user); setShowRoleModal(true); }}><EditIcon /></IconButton>
+              <IconButton size="small" onClick={() => openRoleModal(user)}><EditIcon /></IconButton>
             </Tooltip>
             {isSupremeAdmin && (
               <Tooltip title={`Make admin of ${selectedOrg}`}>
@@ -831,6 +866,17 @@ export default function AdminDashboard() {
   };
 
   // ===== render ────────────────
+  if (!isAdmin && !isSupremeAdmin) {
+    return (
+      <Box sx={{ p: 4, maxWidth: 600, mx: 'auto', mt: 8 }}>
+        <Alert severity="error">
+          <AlertTitle>Access Denied</AlertTitle>
+          Only admins can open the admin dashboard. Your role ({currentUser?.role || 'unknown'}) does not have access.
+        </Alert>
+      </Box>
+    );
+  }
+
   const selectedOrgLogo = organizations.find(o => o.name === selectedOrg)?.logo || '';
   return (
     <Box sx={{ p: containerPadding, maxWidth: "1400px", margin: "0 auto", mt: getResponsiveValue(2,3,4,5,5), minHeight: "100vh", pb: getResponsiveValue(12,12,10,8,8) }}>
@@ -939,6 +985,7 @@ export default function AdminDashboard() {
           </Tabs>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             <Button variant="outlined" startIcon={<Refresh />} onClick={handleManualRefresh} sx={{ boxShadow: 1, borderRadius: 2, height: 40, flex: { xs: '1 1 auto', sm: 'none' } }} size={getResponsiveValue("small","small","medium","medium","medium")}>Refresh</Button>
+            {isSupremeAdmin && <Button variant="outlined" startIcon={<BusinessIcon />} onClick={handleOpenCreateOrg} sx={{ boxShadow: 1, borderRadius: 2, height: 40, flex: { xs: '1 1 auto', sm: 'none' } }} size={getResponsiveValue("small","small","medium","medium","medium")}>New Organization</Button>}
             {isSupremeAdmin && <Button variant="contained" startIcon={<AdminPanelSettings />} onClick={() => setShowSupremeAdminModal(true)} sx={{ boxShadow: 1, borderRadius: 2, height: 40, flex: { xs: '1 1 auto', sm: 'none' } }} size={getResponsiveValue("small","small","medium","medium","medium")}>Add Supreme</Button>}
           </Box>
         </Box>
@@ -953,9 +1000,18 @@ export default function AdminDashboard() {
               <InputLabel>Filter Role</InputLabel>
               <Select value={selectedRole} label="Filter Role" onChange={e => setSelectedRole(e.target.value)} size={getResponsiveValue("small","small","medium","medium","medium")}>
                 <MenuItem value="all">All Roles ({totalUsers})</MenuItem>
-                {uniqueRoles.map(r => <MenuItem key={r} value={r}>{r} ({roleStats[r]})</MenuItem>)}
+                {uniqueRoles.map(r => <MenuItem key={r} value={r}>{r} ({roleStats[r] || 0})</MenuItem>)}
               </Select>
             </FormControl>
+            {/* <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => setShowAddUserModal(true)}
+              size={getResponsiveValue("small", "small", "medium", "medium", "medium")}
+              sx={{ boxShadow: 1, borderRadius: 2, whiteSpace: 'nowrap' }}
+            >
+              New User
+            </Button> */}
           </Stack>
 
           {filteredUsers.length === 0 ? (
@@ -973,10 +1029,10 @@ export default function AdminDashboard() {
           ) : (
             <Box>
               <TableContainer sx={{ maxHeight: 500, boxShadow: 1, borderRadius: 1 }}>
-                <Table stickyHeader size={getResponsiveValue("small","small","medium","medium","medium")} sx={{ minWidth: 720 }}>
+                <Table stickyHeader size={getResponsiveValue("small","small","medium","medium","medium")} sx={{ minWidth: 850 }}>
                   <TableHead>
                     <TableRow>
-                      {['User','Role','Phone','Created', ...(isSupremeAdmin ? ['Organization'] : []),'Actions'].map(h => (
+                      {['User','Role','Phone','Created','Organization','Actions'].map(h => (
                         <TableCell key={h} align={h === 'Actions' ? 'right' : 'left'} sx={{ fontWeight: 'bold', backgroundColor: 'background.paper' }}>{h}</TableCell>
                       ))}
                     </TableRow>
@@ -996,15 +1052,28 @@ export default function AdminDashboard() {
                         <TableCell><Chip label={getRoleDisplay(user.role)} color={getRoleColor(user.role)} size="small" icon={getRoleIcon(user.role)} sx={{ boxShadow: 1 }} /></TableCell>
                         <TableCell><Typography variant="body2" color="text.secondary" noWrap>{user.phoneNumber || 'N/A'}</Typography></TableCell>
                         <TableCell><Typography variant="body2" color="text.secondary" noWrap>{user.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'N/A'}</Typography></TableCell>
-                        {isSupremeAdmin && <TableCell><Typography variant="body2" color="text.secondary" noWrap>{user.organization || 'N/A'}</Typography></TableCell>}
+                        <TableCell><Typography variant="body2" color="text.secondary" noWrap>{user.organization || user.Organization || 'N/A'}</Typography></TableCell>
                         <TableCell align="right">
                           <Stack direction="row" spacing={1} justifyContent="flex-end">
-                            <Tooltip title="Change Role"><IconButton size="small" onClick={() => { setSelectedUser(user); setShowRoleModal(true); }} sx={{ boxShadow: 1, borderRadius: 1 }}><Shield /></IconButton></Tooltip>
+                            <Tooltip title="Change Role"><IconButton size="small" onClick={() => openRoleModal(user)} sx={{ boxShadow: 1, borderRadius: 1 }}><Shield /></IconButton></Tooltip>
                             {isSupremeAdmin && (
                               <Tooltip title={`Make admin of ${selectedOrg}`}>
                                 <IconButton size="small" disabled={user.role === 'admin' || updatingRole} onClick={() => handleMakeAdmin(user)} sx={{ boxShadow: 1, borderRadius: 1 }}><AdminPanelSettings /></IconButton>
                               </Tooltip>
                             )}
+                            <Tooltip title={isSupremeAdmin || user.role !== 'admin' ? 'Delete user' : 'Only a super admin can delete another admin'}>
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  disabled={!isSupremeAdmin && user.role === 'admin'}
+                                  onClick={() => { setSelectedUser(user); setShowDeleteConfirm(true); }}
+                                  sx={{ boxShadow: 1, borderRadius: 1 }}
+                                >
+                                  <Delete />
+                                </IconButton>
+                              </span>
+                            </Tooltip>
                           </Stack>
                         </TableCell>
                       </TableRow>
@@ -1284,10 +1353,18 @@ export default function AdminDashboard() {
       </Paper>
 
         {/* Modals */}
-        <NewUserModal open={showAddUserModal} onClose={() => setShowAddUserModal(false)} onUserCreated={handleCreateUser} loading={creatingUser} />
+        <NewUserModal
+          open={showAddUserModal}
+          onClose={() => setShowAddUserModal(false)}
+          onUserCreated={handleCreateUser}
+          loading={creatingUser}
+          organizations={organizations.map(o => o.name).filter(Boolean)}
+          defaultOrganization={selectedOrg}
+          isSupremeAdmin={isSupremeAdmin}
+        />
 
         {/* Supreme admin modal */}
-        <Dialog open={showSupremeAdminModal} onClose={() => !addingSupremeAdmin && setShowSupremeAdminModal(false)} maxWidth="xs" fullWidth fullScreen={isXsDown} PaperProps={{ sx: { borderRadius: { xs: 0, sm: 2 } } }}>
+        <Dialog open={showSupremeAdminModal} onClose={() => !addingSupremeAdmin && setShowSupremeAdminModal(false)} maxWidth="xs"   PaperProps={{ sx: { borderRadius: { xs: 0, sm: 2 } } }}>
           <DialogTitle><Typography variant="h6" fontWeight="bold">Add Supreme Admin</Typography></DialogTitle>
           <DialogContent>
             <Box sx={{ mt: 2 }}>
@@ -1411,12 +1488,12 @@ export default function AdminDashboard() {
         </Dialog>
 
         {/* FAB */}
-        <Fab color={isSupremeAdmin ? "primary" : "secondary"} sx={{ position: 'fixed', bottom: { xs: 16, sm: 16 }, right: { xs: 12, sm: 16 }, zIndex: (theme) => theme.zIndex.speedDial, boxShadow: 4 }} onClick={isSupremeAdmin ? handleOpenCreateOrg : () => setShowAddUserModal(true)}>
+        <Fab color="secondary" sx={{ position: 'fixed', bottom: { xs: 16, sm: 16 }, right: { xs: 12, sm: 16 }, zIndex: (theme) => theme.zIndex.speedDial, boxShadow: 4 }} onClick={() => setShowAddUserModal(true)} aria-label="Create new user">
           <AddIcon />
         </Fab>
 
         {/* Role change modal */}
-        <Dialog open={showRoleModal} onClose={() => !updatingRole && setShowRoleModal(false)} maxWidth="sm" fullWidth fullScreen={isXsDown} PaperProps={{ sx: { borderRadius: { xs: 0, sm: 2 } } }}>
+        <Dialog open={showRoleModal} onClose={closeRoleModal} maxWidth="sm" fullWidth fullScreen={isXsDown} PaperProps={{ sx: { borderRadius: { xs: 0, sm: 2 } } }}>
           <DialogTitle><Typography variant="h6" fontWeight="bold">Change User Role</Typography></DialogTitle>
           <DialogContent>
             {selectedUser && (
@@ -1427,7 +1504,13 @@ export default function AdminDashboard() {
                   <>
                     <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 2 }}>Select New Role:</Typography>
                     <FormControl fullWidth>
-                      <Select value={selectedUser.role} onChange={e => handleRoleChange(selectedUser.id, e.target.value)} disabled={updatingRole}>
+                      <Select
+                        displayEmpty
+                        value={pendingRole}
+                        onChange={e => { setPendingRole(e.target.value); setRoleChangeError(''); }}
+                        disabled={updatingRole}
+                      >
+                        <MenuItem value="" disabled>Select a new role</MenuItem>
                         {['admin','leader','leaderAt12','user','registrant'].map(r => <MenuItem key={r} value={r}>{getRoleDisplay(r)}</MenuItem>)}
                       </Select>
                     </FormControl>
@@ -1437,18 +1520,41 @@ export default function AdminDashboard() {
                     <>
                       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, gap: 1, flexWrap: 'wrap' }}>
                         <Typography variant="subtitle2" fontWeight="bold">Available Roles:</Typography>
-                        <Button variant="outlined" size="small" startIcon={<AddIcon />} onClick={() => { setShowRoleModal(false); setShowCreateRoleModal(true); }} sx={{ borderRadius: 2 }}>ADD ROLE</Button>
+                        <Button variant="outlined" size="small" startIcon={<AddIcon />} onClick={() => { closeRoleModal(); setShowCreateRoleModal(true); }} sx={{ borderRadius: 2 }}>ADD ROLE</Button>
                       </Box>
                       <Stack spacing={1} sx={{ maxHeight: { xs: 'none', sm: 400 }, overflowY: { xs: 'visible', sm: 'auto' }, pr: 1 }}>
-                        {rolesForModal.map(role => <RoleOption key={role.name} role={role} isSelected={selectedUser?.role === role.name} onSelect={() => handleRoleChange(selectedUser.id, role.name)} />)}
+                        {rolesForModal.map(role => (
+                          <RoleOption
+                            key={role.name}
+                            role={role}
+                            isSelected={pendingRole === role.name || (!pendingRole && selectedUser?.role === role.name)}
+                            onSelect={() => { setPendingRole(role.name); setRoleChangeError(''); }}
+                          />
+                        ))}
                       </Stack>
                     </>
                   )}
+                {pendingRole && (
+                  <Alert severity="warning" sx={{ mt: 3 }}>
+                    <AlertTitle>Verify Role Change</AlertTitle>
+                    Change <strong>{selectedUser.name}</strong> from <strong>{selectedUser.role}</strong> to <strong>{pendingRole}</strong>? Nothing changes until you confirm.
+                  </Alert>
+                )}
+                {roleChangeError && <Alert severity="error" sx={{ mt: 2 }}>{roleChangeError}</Alert>}
               </>
             )}
           </DialogContent>
-          <DialogActions sx={{ p: 2 }}>
-            <Button onClick={() => setShowRoleModal(false)} disabled={updatingRole} variant="outlined" sx={{ flex: { xs: '1 1 100%', sm: 'none' } }}>CANCEL</Button>
+          <DialogActions sx={{ p: 2, gap: 1, flexWrap: 'wrap', '& > :not(style) ~ :not(style)': { marginLeft: 0 } }}>
+            <Button onClick={closeRoleModal} disabled={updatingRole} variant="outlined" sx={{ flex: { xs: '1 1 100%', sm: 'none' } }}>CANCEL</Button>
+            <Button
+              onClick={() => handleRoleChange(selectedUser.id, pendingRole)}
+              disabled={updatingRole || !pendingRole || pendingRole === selectedUser?.role}
+              variant="contained"
+              startIcon={updatingRole ? <CircularProgress size={20} /> : <CheckIcon />}
+              sx={{ flex: { xs: '1 1 100%', sm: 'none' } }}
+            >
+              {updatingRole ? 'Verifying...' : 'VERIFY & SAVE'}
+            </Button>
           </DialogActions>
         </Dialog>
 
