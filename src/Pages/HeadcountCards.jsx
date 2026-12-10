@@ -220,7 +220,7 @@ export function HeadcountCard({ sessionId, eventId, presentCount = 0, savedHeadc
 }
 
 export function SurplusDeficitCard({ headcount = 0, presentCount = 0, disabled = false }) {
-  const v =headcount == 0 ? { value: 0, label: "Surplus/Deficit", color: "inherit" } : getVariance(presentCount,headcount,);
+  const v =headcount == 0 ? { value: 0, label: "Surplus/Deficit", color: "inherit",text:"No headcount set" } : getVariance(presentCount,headcount,);
   return (
     <StatCard
       value={v.value}

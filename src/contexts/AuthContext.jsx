@@ -89,6 +89,36 @@ const isTokenExpired = (token) => {
   }
 };
 
+const authExpiredError = () => {
+  const error = new Error("Your session has expired. Please log in again.");
+  error.code = "AUTH_EXPIRED";
+  return error;
+};
+
+/**
+ * Returns a usable access token, refreshing when the current one is expired.
+ * `forceRefresh` is used after the backend rejects a token with 401.
+ * Returns null when the refresh token is missing, expired or invalid.
+ */
+const getAccessToken = async ({ forceRefresh = false } = {}) => {
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const currentToken = session?.access_token;
+
+    if (currentToken && !forceRefresh && !isTokenExpired(currentToken)) {
+      return currentToken;
+    }
+
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error) return null;
+    return data?.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+};
+
 // ─── Context ──────────────────────────────────────────────────────────────────
 export const AuthContext = createContext();
 
@@ -151,9 +181,10 @@ export const AuthProvider = ({ children }) => {
   const fetchProfileByEmail = async (email) => {
     console.log("EMAIL", email);
     const { data: rows, error } = await supabase
-      .from("Users")
-      .select("*")
-      .eq("email", email)
+      .from('Users')
+      .select('*')
+      .eq('email', email)
+      .order('created_at', { ascending: false })
       .limit(1);
 
     if (error) throw new Error(error.message || "Failed to load profile");
@@ -337,19 +368,16 @@ export const AuthProvider = ({ children }) => {
   // ── authFetch — authenticated requests to your own backend ────────────────
   /**
    * Wraps fetch() with a Supabase session token.
-   * Automatically retries once after a token refresh on 401.
+   * Automatically retries once after a token refresh on 401. If the refresh
+   * token is missing or expired, the user is logged out and the request fails
+   * with an AUTH_EXPIRED error so protected routes send them to /login.
    */
   const authFetch = useCallback(
     async (url, options = {}, { retryOnUnauthorized = true } = {}) => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      let token = session?.access_token;
-
-      // Defensive pre-check (Supabase usually handles this, but belt-and-suspenders)
-      if (token && isTokenExpired(token)) {
-        const { data: refreshed } = await supabase.auth.refreshSession();
-        token = refreshed?.session?.access_token ?? null;
+      const token = await getAccessToken();
+      if (!token) {
+        await logout();
+        throw authExpiredError();
       }
 
       const isFormData =
@@ -366,15 +394,14 @@ export const AuthProvider = ({ children }) => {
       });
 
       if (res.status === 401 && retryOnUnauthorized) {
-        const { data: refreshed, error } = await supabase.auth.refreshSession();
-        if (error || !refreshed?.session?.access_token) {
-          const e = new Error("Authentication expired — please log in again");
-          e.code = "AUTH_EXPIRED";
-          throw e;
+        const refreshedToken = await getAccessToken({ forceRefresh: true });
+        if (!refreshedToken) {
+          await logout();
+          throw authExpiredError();
         }
         const retryRes = await fetch(url, {
           ...options,
-          headers: buildHeaders(refreshed.session.access_token),
+          headers: buildHeaders(refreshedToken),
         });
         if (retryRes.status === 401) {
           // Refresh "succeeded" but the backend still rejects the token.
@@ -392,7 +419,7 @@ export const AuthProvider = ({ children }) => {
 
       return res;
     },
-    [],
+    [logout],
   );
 
   // ── Profile picture ────────────────────────────────────────────────────────
@@ -465,6 +492,7 @@ export const AuthProvider = ({ children }) => {
       if (!mounted) return;
 
       if (event === "SIGNED_OUT" || !session) {
+        STALE_KEYS.forEach((k) => localStorage.removeItem(k));
         setUserState(null);
         setIsAuthenticated(false);
         setLoading(false);
@@ -527,6 +555,39 @@ export const AuthProvider = ({ children }) => {
       window.removeEventListener("force-logout", forceLogoutHandler);
     };
   }, [logout]);
+
+  // ── Automatic logout when the session can no longer be refreshed ──────────
+  // Supabase refreshes the access token in the background, but if the refresh
+  // token has expired the session is dead. Check periodically (and whenever the
+  // tab becomes visible again) so an idle tab is logged out too.
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    let mounted = true;
+    let checking = false;
+
+    const checkSession = async () => {
+      if (!mounted || checking) return;
+      checking = true;
+      try {
+        const token = await getAccessToken();
+        if (mounted && !token) await logout();
+      } finally {
+        checking = false;
+      }
+    };
+
+    const intervalId = setInterval(checkSession, 60_000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") checkSession();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      mounted = false;
+      clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [isAuthenticated, logout]);
 
   // ── Cross-tab storage sync ─────────────────────────────────────────────────
   useEffect(() => {

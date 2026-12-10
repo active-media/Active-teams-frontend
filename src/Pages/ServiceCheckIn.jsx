@@ -393,12 +393,15 @@ function ServiceCheckIn() {
     [isXs, isSm, isMd, isLg],
   );
 
-  const containerPadding = rv(0.5, 1, 1.5, 2, 2);
+  const containerPadding = rv(1.5, 1, 1, 1, 2);
   const cardSpacing = rv(0.5, 1, 1.25, 1.5, 1.5);
 
   const attendeeMap = useMemo(() => {
     const map = new Map();
-    attendees.forEach((a) => map.set(a._id, a));
+    attendees.forEach((a) => {
+      if (a._id) map.set(a._id, a);
+      if (a.person_id) map.set(a.person_id, a);
+    });
     return map;
   }, [attendees]);
 
@@ -1044,6 +1047,8 @@ function ServiceCheckIn() {
       realTimeData?.present_attendees || [],
       attendeeMap,
       mergedNewSet,
+      undefined,
+      [...(realTimeData?.new_people || []), ...sessionNew.values()],
     );
     const sorted = [...full].sort((a, b) =>
       `${a.name} ${a.surname}`
@@ -1053,7 +1058,7 @@ function ServiceCheckIn() {
     if (!newPeopleSearch.trim()) return sorted;
     const terms = newPeopleSearch.toLowerCase().trim().split(/\s+/);
     return sorted.filter((p) => matchesSearch(p, terms));
-  }, [realTimeData, attendeeMap, mergedNewSet, newPeopleSearch]);
+  }, [realTimeData, attendeeMap, mergedNewSet, sessionNew, newPeopleSearch]);
 
   const newPeoplePaginatedList = useMemo(
     () =>
