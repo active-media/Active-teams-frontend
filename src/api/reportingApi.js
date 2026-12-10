@@ -25,6 +25,8 @@ export function buildQueryString(params = {}) {
   if (params.limit != null) query.set("limit", String(params.limit));
   if (params.organization) query.set("organization", params.organization);
   if (params.scope) query.set("scope", params.scope);
+  if (params.session_id) query.set("session_id", params.session_id);
+  if (params.actuals_service) query.set("actuals_service", params.actuals_service);
 
   return query.toString();
 }

@@ -590,6 +590,37 @@ const isSmallGatheringEventType = (eventType, eventTypes = []) => {
   return isSmallGatheringCategory(eventTypeCategory);
 };
 
+const isTicketedCategory = (category) =>
+  typeof category === "string" &&
+  category.trim().toLowerCase().replace(/\s+/g, "_") === "ticketed";
+
+// Ticketed event types must always surface their future sessions, even when
+// the selected date range ends before them. Categories such as cells, training
+// and services keep the existing date-window behaviour.
+const isTicketedEventType = (eventType, eventTypes = []) => {
+  const eventTypeCategory = eventTypes.find(
+    (type) => type.name?.toLowerCase() === eventType?.toLowerCase(),
+  )?.event_type_category;
+  return isTicketedCategory(eventTypeCategory);
+};
+
+const isIncompleteEvent = (event) => {
+  const status = String(event?.status ?? event?.Status ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  const didNotMeet =
+    event?.did_not_meet === true ||
+    String(event?.did_not_meet ?? "").toLowerCase() === "true";
+  return (
+    !didNotMeet &&
+    status !== "complete" &&
+    status !== "completed" &&
+    status !== "closed" &&
+    status !== "did_not_meet"
+  );
+};
+
 const generateDynamicColumns = (events, isOverdue, selectedEventTypeFilter, eventTypes) => {
   if (!events || events.length === 0) return [];
 
@@ -1627,13 +1658,19 @@ const fetchEventsFilters = (filters) => {
     customDateRange.start,
     customDateRange.end,
   );
+  const eventType = filters.event_type || selectedEventTypeFilter;
+  // Ticketed types always need their future sessions. Dropping end_date keeps
+  // the backend from truncating the result at the end of the selected window.
+  const isTicketedType = isTicketedEventType(eventType, eventTypes);
   const params = {
     page: filters.page || currentPage,
     limit: filters.limit || rowsPerPage,
     start_date:
       dateRange.start_date || filters.start_date || DEFAULT_API_START_DATE,
   };
-  if (dateRange.end_date) params.end_date = dateRange.end_date;
+  if (dateRange.end_date && !isTicketedType) {
+    params.end_date = dateRange.end_date;
+  }
 
   // Never send status="all". The backend treats any non-empty status as an exact
   // match against the computed instance status, so "all" would match nothing and
@@ -1644,7 +1681,6 @@ const fetchEventsFilters = (filters) => {
   }
 
   if (filters.search) params.search = filters.search;
-  const eventType = filters.event_type || selectedEventTypeFilter;
   if (eventType && eventType !== "all") {
     params.event_type = getEventTypeName(eventType);
   }
@@ -2547,16 +2583,27 @@ const getFilteredEventTypes = (allEventTypes) => {
     );
     if (!bounds) return sourceEvents;
 
+    const isTicketedType = isTicketedEventType(
+      selectedEventTypeFilter,
+      eventTypes,
+    );
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
     return sourceEvents.filter((event) => {
       if (!event?.date) return false;
       const dateText = String(event.date);
       const eventDate = /^\d{4}-\d{2}-\d{2}$/.test(dateText)
         ? new Date(`${dateText}T00:00:00`)
         : new Date(dateText);
+      if (Number.isNaN(eventDate.getTime())) return false;
+      if (eventDate >= bounds.start && eventDate < bounds.endExclusive) {
+        return true;
+      }
+      // Ticketed events always keep their future incomplete sessions, even
+      // when the selected window ends before the session date.
       return (
-        !Number.isNaN(eventDate.getTime()) &&
-        eventDate >= bounds.start &&
-        eventDate < bounds.endExclusive
+        isTicketedType && eventDate >= today && isIncompleteEvent(event)
       );
     });
   }, [
@@ -2565,6 +2612,8 @@ const getFilteredEventTypes = (allEventTypes) => {
     hasActiveSearch,
     selectedDateRange,
     customDateRange,
+    selectedEventTypeFilter,
+    eventTypes,
   ]);
   const paginatedEvents = useMemo(() => {
     if (!hasActiveSearch && selectedDateRange === "all") return events;

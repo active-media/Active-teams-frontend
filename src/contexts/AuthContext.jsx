@@ -181,9 +181,10 @@ export const AuthProvider = ({ children }) => {
   const fetchProfileByEmail = async (email) => {
     console.log("EMAIL", email);
     const { data: rows, error } = await supabase
-      .from("Users")
-      .select("*")
-      .eq("email", email)
+      .from('Users')
+      .select('*')
+      .eq('email', email)
+      .order('created_at', { ascending: false })
       .limit(1);
 
     if (error) throw new Error(error.message || "Failed to load profile");

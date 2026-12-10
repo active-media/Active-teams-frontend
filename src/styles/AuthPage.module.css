@@ -165,9 +165,9 @@
     padding: 24px 22px;
   }
 
-  /* Log in: form on top, image band at the bottom. */
-  [data-authmode="login"] .formPanel { top: 0; height: 60%; }
-  [data-authmode="login"] .mediaPanel { top: 60%; height: 40%; }
+  /* Log in: form on top, image band at the bottom (kept slim). */
+  [data-authmode="login"] .formPanel { top: 0; height: 72%; }
+  [data-authmode="login"] .mediaPanel { top: 72%; height: 28%; }
 
   .formFrame { max-height: 100%; }
 
@@ -179,8 +179,8 @@
   [data-authmode="signup"] .mediaPanel { height: 42%; }
   .formPanel,
   [data-authmode="signup"] .formPanel { top: 42%; height: 58%; }
-  [data-authmode="login"] .formPanel { top: 0; height: 62%; }
-  [data-authmode="login"] .mediaPanel { top: 62%; height: 38%; }
+  [data-authmode="login"] .formPanel { top: 0; height: 74%; }
+  [data-authmode="login"] .mediaPanel { top: 74%; height: 26%; }
   .mediaTitle { font-size: 1.2rem; }
   .mediaText { font-size: 0.78rem; line-height: 1.4; }
 }
