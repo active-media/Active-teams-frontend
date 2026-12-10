@@ -179,6 +179,44 @@ describe("mergeFreshPersonData", () => {
     assert.equal(merged.surname, "Smith");
     assert.equal(merged._id, "p1");
   });
+
+  test("maps snake_case attendee fields used by the service-checkin API", () => {
+    const merged = mergeFreshPersonData(
+      {
+        id: "attendee-row",
+        person_id: "person-uuid",
+        full_name: "Amy Smith",
+        invited_by: "Bob Jones",
+        leader_at_12: "Carol Doe",
+        leader_at_144: "Dave Roe",
+      },
+      null,
+    );
+    assert.equal(merged.invitedBy, "Bob Jones");
+    assert.equal(merged.leader12, "Carol Doe");
+    assert.equal(merged.leader144, "Dave Roe");
+    assert.equal(merged.id, "person-uuid");
+    assert.equal(merged.full_name, "Amy Smith");
+  });
+
+  test("builds full_name from name/surname when the API only sends name parts", () => {
+    const merged = mergeFreshPersonData(
+      { id: "p2", name: "Ben", surname: "Ndlovu", email: "ben@example.com" },
+      null,
+      { id: "p2", email: "ben@example.com" },
+    );
+    assert.equal(merged.full_name, "Ben Ndlovu");
+  });
+
+  test("fills gender and invited-by from the new-people record", () => {
+    const merged = mergeFreshPersonData(
+      { id: "person-uuid", full_name: "Amy Smith" },
+      null,
+      { person_id: "person-uuid", gender: "Female", invited_by: "Bob Jones" },
+    );
+    assert.equal(merged.gender, "Female");
+    assert.equal(merged.invitedBy, "Bob Jones");
+  });
 });
 
 // ── saDateKey / isNewToday ───────────────────────────────────────────────────
@@ -260,6 +298,77 @@ describe("newPeopleFromPresent", () => {
     );
     assert.deepEqual(newPeopleFromPresent(null, peopleById, null, todayKey), []);
   });
+
+  test("matches the profile by person_id/email, not just the attendee row id", () => {
+    const profile = {
+      _id: "mongo-1",
+      person_id: "person-uuid",
+      name: "Amy",
+      surname: "Smith",
+      email: "amy@x.com",
+      gender: "Female",
+      invitedBy: "Bob Jones",
+      leader12: "Carol Doe",
+      DateCreated: "2026-09-20T07:00:00",
+    };
+    const present = [
+      {
+        id: "attendee-row-uuid",
+        person_id: "person-uuid",
+        email: "amy@x.com",
+        full_name: "Amy Smith",
+      },
+    ];
+    const [row] = newPeopleFromPresent(
+      present,
+      new Map([["mongo-1", profile]]),
+      null,
+      todayKey,
+      [{ person_id: "person-uuid", email: "amy@x.com", gender: "Female" }],
+    );
+    assert.equal(row.name, "Amy");
+    assert.equal(row.gender, "Female");
+    assert.equal(row.invitedBy, "Bob Jones");
+    assert.equal(row.leader12, "Carol Doe");
+  });
+
+  test("renders modal fields for a raw Supabase attendee row (mongo_person_id, snake_case)", () => {
+    const profile = {
+      _id: "mongo-9",
+      person_id: "person-uuid-9",
+      name: "Amy",
+      surname: "Smith",
+      email: "amy@x.com",
+      gender: "Female",
+      invitedBy: "Profile Inviter",
+      leader12: "Profile Leader",
+    };
+    const present = [
+      {
+        id: "attendee-row-uuid",
+        mongo_person_id: "mongo-9",
+        full_name: "Amy Smith",
+        email: "amy@x.com",
+        leader_at_12: "Attendee Leader",
+        invited_by: "Attendee Inviter",
+      },
+    ];
+    const storedNew = [
+      { id: "new-row-uuid", mongo_id: "mongo-9", email: "amy@x.com", gender: "Female" },
+    ];
+    const [row] = newPeopleFromPresent(
+      present,
+      new Map([["mongo-9", profile]]),
+      newIdentitySet(storedNew),
+      todayKey,
+      storedNew,
+    );
+    assert.ok(row, "the new person should survive the new-set filter");
+    assert.equal(row.full_name, "Amy Smith");
+    assert.equal(row.gender, "Female");
+    assert.equal(row.invitedBy, "Profile Inviter");
+    assert.equal(row.leader12, "Profile Leader");
+  });
 });
 
 describe("per-service new set", () => {
@@ -284,6 +393,13 @@ describe("per-service new set", () => {
     assert.equal(isNewInSet({ id: "OTHER", email: "NEO@X.COM" }, set), true);
     assert.equal(isNewInSet({ _id: "zz", email: "x@y.com" }, set), false);
     assert.equal(isNewInSet(null, set), false);
+  });
+
+  test("isNewInSet matches mongo/person ids stored on either side", () => {
+    const set = newIdentitySet([{ id: "np-row", mongo_id: "mongo-1" }]);
+    assert.equal(isNewInSet({ _id: "mongo-1" }, set), true);
+    assert.equal(isNewInSet({ person_id: "np-row" }, set), true);
+    assert.equal(isNewInSet({ mongo_person_id: "mongo-1" }, set), true);
   });
 
   test("Neo-style existing record (old, First Time) counts when present and in the new set", () => {
