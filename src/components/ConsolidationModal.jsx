@@ -516,19 +516,25 @@ const ConsolidationModal = ({
     >
       <DialogTitle
         sx={{
-          display: "flex",
+          // display: "flex",
           justifyContent: "space-between",
           alignItems: "flex-start",
           p: "16px 20px",
+          mb: 1,
           borderBottom: `1px solid ${tokens.line}`,
         }}
       >
         <Typography sx={{ fontFamily: DISPLAY, fontWeight: 800, color: tokens.ink, fontSize: "1.25rem" }}>
           Consolidation
         </Typography>
+        
+        <Typography sx={{ mr: "auto", fontSize: "0.8125rem", color: tokens.mute, fontFamily: BODY }}>
+          The task is assigned to their direct leader.
+        </Typography>
       </DialogTitle>
 
       <DialogContent sx={{ p: "16px 20px 12px", overflowY: "auto" }}>
+        
         {error && (
           <Alert severity="error" sx={{ mb: 2, borderRadius: "12px" }} onClose={() => setError("")}>
             {error}
@@ -624,9 +630,15 @@ const ConsolidationModal = ({
       </DialogContent>
 
       <DialogActions sx={{ p: "12px 20px", borderTop: `1px solid ${tokens.line}`, gap: 1 }}>
-        <Typography sx={{ mr: "auto", fontSize: "0.8125rem", color: tokens.mute, fontFamily: BODY }}>
-          The task is assigned to their direct leader.
-        </Typography>
+        <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1,
+        }}
+        >
+
         <Button
           onClick={onClose}
           disabled={loading || isSubmitting}
@@ -643,6 +655,7 @@ const ConsolidationModal = ({
         >
           {isSubmitting ? "Saving..." : "Save"}
         </LoadingButton>
+        </Box>
       </DialogActions>
     </Dialog>
   );

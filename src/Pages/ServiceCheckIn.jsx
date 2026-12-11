@@ -363,6 +363,15 @@ function ServiceCheckIn() {
   const fieldBg = isDarkMode ? "#1d1d29" : "#f8f7fb";
   const cardBg = isDarkMode ? "#16161f" : "#ffffff";
   const modalTokens = getTokens(isDarkMode);
+  const modalPaperSx = {
+    borderRadius: "18px",
+    bgcolor: modalTokens.cardBg,
+    border: `1px solid ${modalTokens.line}`,
+    backgroundImage: "none",
+    m: 2,
+    maxHeight: "90vh",
+    ...(isSm && !isXs && { mx: 1.5 }),
+  };
   const outlinedBtnSx = {
     height: 44,
     borderRadius: "12px",
@@ -2487,9 +2496,49 @@ const mainColumns = useMemo(() => {
 
       {/* Present Attendees Modal */}
       <Dialog open={modalOpen} onClose={() => setModalOpen(false)} fullWidth maxWidth={isSm ? "sm" : "lg"}
-        fullScreen={isXs} PaperProps={{ sx: { boxShadow: 6, maxHeight: "90vh", ...(isSm && !isXs && { mx: 1.5 }) } }}>
-        <DialogTitle sx={{ pb: 1, fontWeight: 600, fontSize: isSm ? "1rem" : "1.25rem" }}>
-          Attendees Present: {presentCount}
+        fullScreen={isXs} PaperProps={{ sx: modalPaperSx }}>
+        <DialogTitle
+          sx={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            px: 2.5,
+            py: 2,
+            borderBottom: `1px solid ${modalTokens.line}`,
+          }}
+        >
+          <Box>
+            <Typography
+              sx={{
+                fontFamily: DISPLAY,
+                fontWeight: 800,
+                color: modalTokens.ink,
+                fontSize: isSm ? "1.05rem" : "1.25rem",
+                lineHeight: 1.25,
+              }}
+            >
+              Attendees Present: {presentCount}
+            </Typography>
+            <Typography
+              sx={{
+                mt: 0.5,
+                color: modalTokens.mute,
+                fontSize: "0.8125rem",
+                fontWeight: 600,
+                fontFamily: BODY,
+              }}
+            >
+              People checked in at this service
+            </Typography>
+          </Box>
+          <Button
+            variant="outlined"
+            onClick={() => setModalOpen(false)}
+            size="small"
+            sx={{ ...sharedOutlinedBtnSx(modalTokens), height: 38, px: 1.5 }}
+          >
+            Close
+          </Button>
         </DialogTitle>
         <DialogContent dividers sx={{ p: isSm ? 1 : 2, overflowY: "auto" }}>
           <TextField size="small" placeholder="Search…" value={modalSearch}
@@ -2545,8 +2594,12 @@ const mainColumns = useMemo(() => {
               )
           }
         </DialogContent>
-        <DialogActions sx={{ p: isSm ? 1 : 1.5, gap: 1 }}>
+        <DialogActions sx={{ borderTop: `1px solid ${modalTokens.line}`, px: 2.5, py: 1.5, gap: 1 }}>
+          <Typography sx={{ mr: "auto", color: modalTokens.mute, fontSize: "0.8125rem", fontWeight: 600, fontFamily: BODY }}>
+            {modalFilteredAttendees.length} attendees
+          </Typography>
           <Button variant="outlined" size="small" startIcon={<DownloadIcon />}
+            sx={{ ...sharedOutlinedBtnSx(modalTokens), height: 38, px: 1.5 }}
             onClick={() => exportToExcel(
               modalFilteredAttendees.map(a => ({ Name: a.name, Surname: a.surname, Email: a.email, Phone: a.phone, "Leader @1": a.leader1, "Leader @12": a.leader12, "Leader @144": a.leader144, CheckIn_Time: a.time || "", Status: "Present" })),
               `Present_Attendees_${cleanEventId(currentSessionId)}`
@@ -2565,15 +2618,7 @@ const mainColumns = useMemo(() => {
         maxWidth={isSm ? "sm" : "lg"}
         fullScreen={isXs}
         PaperProps={{
-          sx: {
-            borderRadius: "18px",
-            bgcolor: modalTokens.cardBg,
-            border: `1px solid ${modalTokens.line}`,
-            backgroundImage: "none",
-            m: 2,
-            maxHeight: "90vh",
-            ...(isSm && !isXs && { mx: 1.5 }),
-          },
+          sx: modalPaperSx,
         }}
       >
         <DialogTitle
@@ -2683,9 +2728,49 @@ const mainColumns = useMemo(() => {
 
       {/* Consolidated Modal */}
       <Dialog open={consolidatedModalOpen} onClose={() => setConsolidatedModalOpen(false)} fullWidth maxWidth="md"
-        fullScreen={isXs} PaperProps={{ sx: { boxShadow: 6, ...(isSm && !isXs && { mx: 1.5, maxHeight: "88vh" }) } }}>
-        <DialogTitle sx={{ pb: 1, fontWeight: 600, fontSize: isSm ? "1rem" : "1.25rem" }}>
-          Consolidated: {consolidationCount}
+        fullScreen={isXs} PaperProps={{ sx: modalPaperSx }}>
+        <DialogTitle
+          sx={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            px: 2.5,
+            py: 2,
+            borderBottom: `1px solid ${modalTokens.line}`,
+          }}
+        >
+          <Box>
+            <Typography
+              sx={{
+                fontFamily: DISPLAY,
+                fontWeight: 800,
+                color: modalTokens.ink,
+                fontSize: isSm ? "1.05rem" : "1.25rem",
+                lineHeight: 1.25,
+              }}
+            >
+              Consolidated: {consolidationCount}
+            </Typography>
+            <Typography
+              sx={{
+                mt: 0.5,
+                color: modalTokens.mute,
+                fontSize: "0.8125rem",
+                fontWeight: 600,
+                fontFamily: BODY,
+              }}
+            >
+              People followed up after this service
+            </Typography>
+          </Box>
+          <Button
+            variant="outlined"
+            onClick={() => setConsolidatedModalOpen(false)}
+            size="small"
+            sx={{ ...sharedOutlinedBtnSx(modalTokens), height: 38, px: 1.5 }}
+          >
+            Close
+          </Button>
         </DialogTitle>
         <DialogContent dividers sx={{ p: isSm ? 1 : 2, overflowY: "auto" }}>
           <TextField size="small" placeholder="Search…" value={consolidatedSearch}
@@ -2750,8 +2835,20 @@ const mainColumns = useMemo(() => {
               )
           }
         </DialogContent>
-        <DialogActions sx={{ p: isSm ? 1 : 1.5, gap: 1 }}>
+        <DialogActions sx={{ borderTop: `1px solid ${modalTokens.line}`, px: 2.5, py: 1.5, gap: 1 }}>
+          <Typography sx={{ mr: "auto", color: modalTokens.mute, fontSize: "0.8125rem", fontWeight: 600, fontFamily: BODY }}>
+            {filteredConsolidatedPeople.length} people
+          </Typography>
           <Button variant="contained" size="small" startIcon={<EmojiPeopleIcon />}
+            sx={{
+              height: 38,
+              borderRadius: "12px",
+              textTransform: "none",
+              fontWeight: 600,
+              fontFamily: BODY,
+              boxShadow: "none",
+              "&:hover": { boxShadow: "none" },
+            }}
             onClick={() => { setConsolidatedModalOpen(false); handleConsolidationClick(); }}
             disabled={!currentSessionId}>
             {isSm ? "Add" : "Add Consolidation"}
