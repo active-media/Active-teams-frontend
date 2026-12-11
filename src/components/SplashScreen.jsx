@@ -1,6 +1,57 @@
 import React, { useEffect, useState } from "react";
 import "./SplashScreen.css";
 import { API_BASE } from '../api/config';
+import supabase from "../../supabaseClient";
+
+const APP_CACHE_VERSION = import.meta.env.VITE_APP_VERSION || "2026-12-11-cache-v1";
+const CACHE_CLEAR_GUARD_KEY = "app_cache_clear_version";
+
+async function clearStaleAppCache() {
+  if (typeof window === "undefined") return;
+  if (localStorage.getItem(CACHE_CLEAR_GUARD_KEY) === APP_CACHE_VERSION) return;
+
+  let isAuthenticated = false;
+  try {
+    const { data } = await supabase.auth.getSession();
+    isAuthenticated = !!data?.session;
+  } catch {
+    // Fallback: treat a stored profile as authenticated to avoid clearing auth data.
+    isAuthenticated = !!localStorage.getItem("userProfile");
+  }
+
+  try {
+    if ("serviceWorker" in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+    }
+
+    if ("caches" in window) {
+      const names = await caches.keys();
+      await Promise.all(names.map((name) => caches.delete(name).catch(() => false)));
+    }
+
+    if (!isAuthenticated) {
+      // Not authenticated: clear stale site data but keep the guard to avoid a loop.
+      const keep = new Set([CACHE_CLEAR_GUARD_KEY]);
+      const localKeys = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && !keep.has(k)) localKeys.push(k);
+      }
+      localKeys.forEach((k) => localStorage.removeItem(k));
+      sessionStorage.clear();
+    }
+
+    localStorage.setItem(CACHE_CLEAR_GUARD_KEY, APP_CACHE_VERSION);
+
+    // Reload once so the browser fetches the latest deployed files.
+    const url = new URL(window.location.href);
+    url.searchParams.set("v", String(Date.now()));
+    window.location.replace(url.toString());
+  } catch (e) {
+    console.error("Stale cache clear failed:", e);
+  }
+}
 
 export default function SplashScreen({ onFinish }) {
   
@@ -11,13 +62,14 @@ export default function SplashScreen({ onFinish }) {
 
   const wakeupbackend = async () =>{
     try  {
-      res = await fetch(`${API_BASE}/`)
+      await fetch(`${API_BASE}/`)
   }catch(e){
 console.error(e)
   }
   }
   useEffect(()=>{
-wakeupbackend()
+    clearStaleAppCache();
+    wakeupbackend()
   },[])
 
   useEffect(() => {
