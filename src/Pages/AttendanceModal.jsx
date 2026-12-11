@@ -42,6 +42,7 @@ import SaveIcon from "@mui/icons-material/Save";
 import { useTheme } from "@mui/material/styles";
 import { AuthContext } from "../contexts/AuthContext";
 import { useOrgConfig } from "../contexts/OrgConfigContext";
+import AddPersonDialog from "../components/AddPersonDialog";
 
 const GEOAPIFY_API_KEY = import.meta.env.VITE_GEOAPIFY_API_KEY;
 const GEOAPIFY_COUNTRY_CODE = (
@@ -60,6 +61,25 @@ const isMissingLeader = (value) => {
 
 const displayLeader = (value, fallback = "-") =>
   isMissingLeader(value) ? fallback : String(value).trim();
+
+const EMPTY_ADD_PERSON_FORM = {
+  name: "",
+  surname: "",
+  dob: "",
+  address: "",
+  email: "",
+  number: "",
+  gender: "",
+  invitedBy: "",
+  invitedById: "",
+  leader1: "",
+  leader1Id: "",
+  leader12: "",
+  leader12Id: "",
+  leader144: "",
+  leader144Id: "",
+  stage: "Win",
+};
 
 const AddPersonToEvents = ({ isOpen, onClose, onPersonAdded }) => {
   const theme = useTheme();
@@ -1500,6 +1520,10 @@ const AttendanceModal = ({
     : false;
   const [associateSearch, setAssociateSearch] = useState("");
   const [showAddPersonModal, setShowAddPersonModal] = useState(false);
+  const [showAddPersonDialog, setShowAddPersonDialog] = useState(false);
+  const [addPersonDialogForm, setAddPersonDialogForm] = useState(
+    EMPTY_ADD_PERSON_FORM,
+  );
   const [manualHeadcount, setManualHeadcount] = useState("");
   const [didNotMeet, setDidNotMeet] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -3770,6 +3794,41 @@ const AttendanceModal = ({
     setShowDidNotMeetConfirm(false);
   };
 
+  // ─── handleAddPersonDialogSave — refresh people and associate the created person ───
+  const handleAddPersonDialogSave = async (responseData) => {
+    const created = responseData?.person || responseData || {};
+    const createdPerson = {
+      fullName:
+        `${created.Name || created.name || addPersonDialogForm.name || ""} ${created.Surname || created.surname || addPersonDialogForm.surname || ""}`.trim(),
+      email: created.Email || created.email || addPersonDialogForm.email || "",
+      phone:
+        created.Number || created.number || addPersonDialogForm.number || "",
+      leader1: created["Leader @1"] || created.leader1 || "",
+      leader12: created["Leader @12"] || created.leader12 || "",
+      leader144: created["Leader @144"] || created.leader144 || "",
+      leaders: created.leaders || [],
+      Name: created.Name || created.name || addPersonDialogForm.name || "",
+      Surname:
+        created.Surname || created.surname || addPersonDialogForm.surname || "",
+      Email: created.Email || created.email || addPersonDialogForm.email || "",
+      Number:
+        created.Number || created.number || addPersonDialogForm.number || "",
+    };
+
+    refreshGlobalPeopleCache();
+    clearGlobalPeopleCache();
+    fetchPeople(associateSearch);
+    setAddPersonDialogForm(EMPTY_ADD_PERSON_FORM);
+
+    if (createdPerson.fullName || createdPerson.email) {
+      try {
+        await handleAssociatePerson(createdPerson);
+      } catch (err) {
+        console.error("Failed to associate newly added person:", err);
+      }
+    }
+  };
+
   // ─── handlePersonAdded — associates the new person and creates follow-up tasks ───
   const handlePersonAdded = async (newPerson) => {
     console.log("New person created:", newPerson);
@@ -4100,6 +4159,18 @@ const AttendanceModal = ({
       fontSize: 14,
       fontWeight: 500,
       whiteSpace: "nowrap",
+    },
+    addPersonIconBtn: {
+      background: "none",
+      border: `1px solid ${theme.palette.divider}`,
+      borderRadius: 10,
+      padding: 8,
+      cursor: "pointer",
+      color: theme.palette.primary.main,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      transition: "all 0.2s",
     },
     tabsContainer: {
       borderBottom: `1px solid ${theme.palette.divider}`,
@@ -4627,15 +4698,26 @@ const AttendanceModal = ({
       <div style={styles.overlay}>
         <div style={styles.modal}>
           <div style={styles.header}>
-            <h2 style={styles.title}>
-              Attendance
-              {isTicketedEvent && (
-                <span style={styles.ticketBadge}>Ticketed Event</span>
-              )}
-            </h2>
-            <p style={styles.subtitle}>
-              {event?.eventName || "Event"} {event?.date ? `· ${event.date}` : ""}
-            </p>
+            <div>
+              <h2 style={styles.title}>
+                Attendance
+                {isTicketedEvent && (
+                  <span style={styles.ticketBadge}>Ticketed Event</span>
+                )}
+              </h2>
+              <p style={styles.subtitle}>
+                {event?.eventName || "Event"} {event?.date ? `· ${event.date}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              style={styles.addPersonIconBtn}
+              onClick={() => setShowAddPersonDialog(true)}
+              aria-label="Add person"
+              title="Add person"
+            >
+              <UserPlus size={18} />
+            </button>
             {/* <button
               style={styles.addPersonBtn}
               onClick={() => setShowAddPersonModal(true)}
@@ -5966,6 +6048,17 @@ const AttendanceModal = ({
         onClose={() => setShowAddPersonModal(false)}
         onPersonAdded={handlePersonAdded}
         event={event}
+      />
+      <AddPersonDialog
+        open={showAddPersonDialog}
+        zIndex={10001}
+        onClose={() => {
+          setShowAddPersonDialog(false);
+          setAddPersonDialogForm(EMPTY_ADD_PERSON_FORM);
+        }}
+        onSave={handleAddPersonDialogSave}
+        formData={addPersonDialogForm}
+        setFormData={setAddPersonDialogForm}
       />
       <style>
         {`

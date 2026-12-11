@@ -122,8 +122,8 @@ export default function ScheduledReports() {
     } else if (form.recipients) {
       recipientEmails = form.recipients.split(",").map((email) => email.trim()).filter(Boolean);
     }
-    if (!form.report_type || recipientEmails.length === 0 || !form.time || !form.scopeOwner?.personRecordId) {
-      setFormError("Choose a report owner, report, time, and at least one recipient email.");
+    if (!form.report_type || recipientEmails.length === 0 || !form.time) {
+      setFormError("Choose a report, time, and at least one recipient email.");
       return;
     }
     if (recipientEmails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
@@ -135,7 +135,7 @@ export default function ScheduledReports() {
     const payload = {
       ...form,
       recipients: recipientEmails,
-      scope_owner_person_id: form.scopeOwner.personRecordId,
+      scope_owner_person_id: form.scopeOwner?.personRecordId || undefined,
       ...(form.frequency === "weekly" ? { weekday: form.weekday } : { weekday: undefined }),
       ...(form.frequency === "monthly" ? { day_of_month: Number(form.day_of_month) } : { day_of_month: undefined }),
     };
@@ -181,7 +181,7 @@ export default function ScheduledReports() {
           <Table size="small"><TableHead><TableRow>{["Report", "Owner", "Schedule", "Format", "Recipients", "Status", "Actions"].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
             <TableBody>{schedules.map((schedule) => <TableRow key={schedule.id} hover>
               <TableCell sx={{ fontWeight: 600 }}>{getReportTitle(catalog, schedule.report_type)}</TableCell>
-              <TableCell>{users.find((user) => user.personRecordId === schedule.scope_owner_person_id)?.name || "Owner unavailable"}</TableCell>
+              <TableCell>{schedule.scope_owner_person_id ? (users.find((user) => user.personRecordId === schedule.scope_owner_person_id)?.name || "Owner unavailable") : "Organization-wide"}</TableCell>
               <TableCell>{scheduleSummary(schedule)}</TableCell>
               <TableCell>{schedule.format?.toUpperCase()}</TableCell>
               <TableCell><Tooltip title={(schedule.recipients || []).join(", ")}><span>{schedule.recipients?.length || 0} recipient(s)</span></Tooltip></TableCell>
@@ -203,6 +203,7 @@ export default function ScheduledReports() {
           <TextField select label="Report" value={form.report_type} onChange={(event) => setForm((previous) => ({ ...previous, report_type: event.target.value }))}>
             {catalog.map((item) => <MenuItem key={item.report_type} value={item.report_type}>{item.title}{item.implemented ? "" : " (coming soon)"}</MenuItem>)}
           </TextField>
+          {/* Report owner field is hidden; schedules no longer require an owner.
           <Autocomplete
             options={users.filter((user) => user.personRecordId)}
             value={form.scopeOwner}
@@ -221,6 +222,7 @@ export default function ScheduledReports() {
               />
             )}
           />
+          */}
           <TextField select label="Frequency" value={form.frequency} onChange={(event) => setForm((previous) => ({ ...previous, frequency: event.target.value }))}>
             {SCHEDULE_FREQUENCIES.map((frequency) => <MenuItem key={frequency} value={frequency}>{titleCase(frequency)}</MenuItem>)}
           </TextField>
