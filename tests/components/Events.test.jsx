@@ -26,6 +26,7 @@ vi.mock("../../src/services/supabase-client", () => {
     { _id: "type-1", name: "Service", event_type_category: "service", isBuiltIn: true },
     { _id: "type-2", name: "Cells", event_type_category: "small_gatherings", isBuiltIn: true },
     { _id: "type-3", name: "Community", event_type_category: "small_gatherings", isBuiltIn: true },
+    { _id: "type-4", name: "Tickets", event_type_category: "ticketed", isBuiltIn: true },
   ];
   const query = {
     select: () => query,
@@ -223,6 +224,11 @@ const eventTypes = [
     _id: "type-3",
     name: "Community",
     event_type_category: "small_gatherings",
+  }),
+  makeType({
+    _id: "type-4",
+    name: "Tickets",
+    event_type_category: "ticketed",
   }),
 ];
 
@@ -435,6 +441,60 @@ describe("Events page actions", () => {
 
       expect(cellsCalls(routes).some((u) => u.includes("event_type=Community"))).toBe(true);
       expect(eventsDataCalls(routes, (u) => u.includes("event_type=Community"))).toHaveLength(0);
+    });
+
+    const futureDateParam = (daysAhead) => {
+      const date = new Date();
+      date.setDate(date.getDate() + daysAhead);
+      const pad = (value) => String(value).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    };
+
+    test("ticketed event types always show future incomplete sessions", async () => {
+      const routes = eventsRoutes({
+        events: [
+          makeEvt({
+            _id: "evt-ticket",
+            eventName: "Future Gala",
+            date: futureDateParam(21),
+            event_type: "Tickets",
+            status: "incomplete",
+          }),
+        ],
+      });
+      renderEvents(routes);
+      await screen.findByText(/^Select Event Types?$/);
+      fireEvent.click(typeCard("Tickets"));
+
+      expect(await screen.findByText("Future Gala")).toBeInTheDocument();
+      const urls = eventsDataCalls(routes, (u) => u.includes("event_type=Tickets"));
+      expect(urls.length).toBeGreaterThan(0);
+      // The selected "this week" window must not cap the backend request, or
+      // the future session would never reach the local list.
+      expect(urls.every((u) => !u.includes("end_date="))).toBe(true);
+    });
+
+    test("non-ticketed event types keep the selected date window", async () => {
+      const routes = eventsRoutes({
+        events: [
+          makeEvt({
+            _id: "evt-future-service",
+            eventName: "Future Service",
+            date: futureDateParam(21),
+            event_type: "Service",
+            status: "incomplete",
+          }),
+        ],
+      });
+      renderEvents(routes);
+      await screen.findByText(/^Select Event Types?$/);
+      fireEvent.click(typeCard("Service"));
+
+      await waitFor(() => {
+        expect(screen.queryByText("Future Service")).not.toBeInTheDocument();
+      });
+      const urls = eventsDataCalls(routes, (u) => u.includes("event_type=Service"));
+      expect(urls.some((u) => u.includes("end_date="))).toBe(true);
     });
 
     test("the Back button returns to the type selector", async () => {

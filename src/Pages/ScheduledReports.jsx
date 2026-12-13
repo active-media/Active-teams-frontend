@@ -8,16 +8,17 @@ import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
 import { AuthContext } from "../contexts/AuthContext";
 import { API_BASE } from "../api/config";
 import { createSchedule, deleteSchedule, getCatalog, getSchedules, updateSchedule } from "../api/reportingApi";
-import { SCHEDULE_FORMATS, SCHEDULE_FREQUENCIES, WEEKDAYS, getReportTitle } from "../features/reporting/constants";
+import { SCHEDULE_FORMATS, SCHEDULE_FREQUENCIES, SCHEDULE_TIMES, WEEKDAYS, formatScheduleTime, getReportTitle, scheduleTimeOptions } from "../features/reporting/constants";
 import { ReportErrorState } from "../features/reporting/components/ReportStates";
 
-const emptyForm = { report_type: "", frequency: "weekly", weekday: "monday", day_of_month: 1, time: "07:00", format: "pdf", recipients: "", selectedUser: null };
+const emptyForm = { report_type: "", frequency: "weekly", weekday: "monday", day_of_month: 1, time: SCHEDULE_TIMES[0], format: "pdf", recipients: "", selectedUser: null };
 const titleCase = (value = "") => value.charAt(0).toUpperCase() + value.slice(1);
 
 function scheduleSummary(schedule) {
-  if (schedule.frequency === "daily") return `Daily at ${schedule.time}`;
-  if (schedule.frequency === "weekly") return `Weekly on ${titleCase(schedule.weekday)} at ${schedule.time}`;
-  return `Monthly on day ${schedule.day_of_month} at ${schedule.time}`;
+  const time = formatScheduleTime(schedule.time);
+  if (schedule.frequency === "daily") return `Daily at ${time}`;
+  if (schedule.frequency === "weekly") return `Weekly on ${titleCase(schedule.weekday)} at ${time}`;
+  return `Monthly on day ${schedule.day_of_month} at ${time}`;
 }
 
 export default function ScheduledReports() {
@@ -62,8 +63,9 @@ export default function ScheduledReports() {
         if (!res.ok) throw new Error(`Users fetch failed: ${res.status}`);
         const data = await res.json();
         if (!Array.isArray(data?.users)) throw new Error("Users response did not contain a users list");
-        const transformed = data.users.filter((user) => user?.email).map((u) => ({
+        const transformed = data.users.map((u) => ({
           id: u.id || u._id,
+          personRecordId: u.person_record_id,
           name: u.name && u.surname ? `${u.name} ${u.surname}`.trim() : u.name || u.surname || 'Unknown',
           email: u.email || '',
           role: u.role || 'Unknown',
@@ -103,10 +105,11 @@ export default function ScheduledReports() {
       frequency: schedule.frequency,
       weekday: schedule.weekday || "monday",
       day_of_month: schedule.day_of_month || 1,
-      time: schedule.time || "07:00",
+      time: schedule.time || SCHEDULE_TIMES[0],
       format: schedule.format,
       recipients: schedule.recipients.join(", "),
       selectedUser,
+      scopeOwner: users.find((user) => user.personRecordId === schedule.scope_owner_person_id) || null,
     });
     setFormError("");
     setDialogOpen(true);
@@ -119,8 +122,8 @@ export default function ScheduledReports() {
     } else if (form.recipients) {
       recipientEmails = form.recipients.split(",").map((email) => email.trim()).filter(Boolean);
     }
-    if (!form.report_type || recipientEmails.length === 0 || !form.time) {
-      setFormError("Choose a report, time, and at least one recipient email.");
+    if (!form.report_type || recipientEmails.length === 0 || !form.time || !form.scopeOwner?.personRecordId) {
+      setFormError("Choose a report owner, report, time, and at least one recipient email.");
       return;
     }
     if (recipientEmails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
@@ -132,6 +135,7 @@ export default function ScheduledReports() {
     const payload = {
       ...form,
       recipients: recipientEmails,
+      scope_owner_person_id: form.scopeOwner.personRecordId,
       ...(form.frequency === "weekly" ? { weekday: form.weekday } : { weekday: undefined }),
       ...(form.frequency === "monthly" ? { day_of_month: Number(form.day_of_month) } : { day_of_month: undefined }),
     };
@@ -174,9 +178,10 @@ export default function ScheduledReports() {
       {error && <ReportErrorState error={error} onRetry={load} />} 
       <Paper variant="outlined" sx={{ borderRadius: 1, overflow: "hidden" }}>
         {loading ? <Box sx={{ py: 5, display: "grid", placeItems: "center" }}><CircularProgress size={28} /></Box> : schedules.length === 0 ? <Typography color="text.secondary" sx={{ p: 3 }}>No scheduled reports yet.</Typography> : (
-          <Table size="small"><TableHead><TableRow>{["Report", "Schedule", "Format", "Recipients", "Status", "Actions"].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
+          <Table size="small"><TableHead><TableRow>{["Report", "Owner", "Schedule", "Format", "Recipients", "Status", "Actions"].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
             <TableBody>{schedules.map((schedule) => <TableRow key={schedule.id} hover>
               <TableCell sx={{ fontWeight: 600 }}>{getReportTitle(catalog, schedule.report_type)}</TableCell>
+              <TableCell>{users.find((user) => user.personRecordId === schedule.scope_owner_person_id)?.name || "Owner unavailable"}</TableCell>
               <TableCell>{scheduleSummary(schedule)}</TableCell>
               <TableCell>{schedule.format?.toUpperCase()}</TableCell>
               <TableCell><Tooltip title={(schedule.recipients || []).join(", ")}><span>{schedule.recipients?.length || 0} recipient(s)</span></Tooltip></TableCell>
@@ -198,15 +203,33 @@ export default function ScheduledReports() {
           <TextField select label="Report" value={form.report_type} onChange={(event) => setForm((previous) => ({ ...previous, report_type: event.target.value }))}>
             {catalog.map((item) => <MenuItem key={item.report_type} value={item.report_type}>{item.title}{item.implemented ? "" : " (coming soon)"}</MenuItem>)}
           </TextField>
+          <Autocomplete
+            options={users.filter((user) => user.personRecordId)}
+            value={form.scopeOwner}
+            loading={usersLoading}
+            loadingText="Loading report owners..."
+            noOptionsText={usersError ? "Users could not be loaded" : "No users with a linked person record"}
+            getOptionLabel={(user) => user?.name ? `${user.name} (${user.email})` : user?.email || ""}
+            isOptionEqualToValue={(option, value) => option.personRecordId === value?.personRecordId}
+            onChange={(_event, scopeOwner) => setForm((previous) => ({ ...previous, scopeOwner }))}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="Report owner"
+                helperText="The report will include only this person's own data and descendants."
+                fullWidth
+              />
+            )}
+          />
           <TextField select label="Frequency" value={form.frequency} onChange={(event) => setForm((previous) => ({ ...previous, frequency: event.target.value }))}>
             {SCHEDULE_FREQUENCIES.map((frequency) => <MenuItem key={frequency} value={frequency}>{titleCase(frequency)}</MenuItem>)}
           </TextField>
           {form.frequency === "weekly" && <TextField select label="Weekday" value={form.weekday} onChange={(event) => setForm((previous) => ({ ...previous, weekday: event.target.value }))}>{WEEKDAYS.map((day) => <MenuItem key={day} value={day}>{titleCase(day)}</MenuItem>)}</TextField>}
           {form.frequency === "monthly" && <TextField type="number" label="Day of month" value={form.day_of_month} inputProps={{ min: 1, max: 28 }} onChange={(event) => setForm((previous) => ({ ...previous, day_of_month: event.target.value }))} />}
-          <TextField type="time" label="Time" value={form.time} InputLabelProps={{ shrink: true }} onChange={(event) => setForm((previous) => ({ ...previous, time: event.target.value }))} />
+          <TextField select label="Time" value={form.time} onChange={(event) => setForm((previous) => ({ ...previous, time: event.target.value }))}>{scheduleTimeOptions(form.time).map((time) => <MenuItem key={time} value={time}>{formatScheduleTime(time)}</MenuItem>)}</TextField>
           <TextField select label="Format" value={form.format} onChange={(event) => setForm((previous) => ({ ...previous, format: event.target.value }))}>{SCHEDULE_FORMATS.map((format) => <MenuItem key={format} value={format}>{format.toUpperCase()}</MenuItem>)}</TextField>
           <Autocomplete
-            options={users}
+            options={users.filter((user) => user.email)}
             value={form.selectedUser}
             loading={usersLoading}
             loadingText="Loading users..."

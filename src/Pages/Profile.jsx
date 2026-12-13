@@ -582,6 +582,7 @@ export default function Profile() {
             profilePicUrl: pic,
           };
           updateFormWithProfile(finalProfileData);
+          setLeaders(profileData.leaders || {});
           if (setUserProfile) setUserProfile(finalProfileData);
           if (setProfilePic) setProfilePic(pic);
           if (finalProfileData.role) {
