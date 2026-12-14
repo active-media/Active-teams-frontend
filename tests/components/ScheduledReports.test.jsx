@@ -51,4 +51,29 @@ describe("ScheduledReports recipients", () => {
 
     expect(recipients).toHaveValue("Jane Doe (jane@example.test)");
   });
+
+  test("offers the fixed schedule time options", async () => {
+    getCatalog.mockResolvedValue([
+      { report_type: "cells_graph", title: "Cells graph", implemented: true },
+    ]);
+    getSchedules.mockResolvedValue([]);
+
+    const authFetch = makeAuthFetch([
+      { method: "GET", url: "/admin/users", data: { users: [] } },
+    ]);
+
+    renderWithProviders(<ScheduledReports />, { authFetch });
+    await userEvent.click(await screen.findByRole("button", { name: "New schedule" }));
+
+    const time = await screen.findByRole("combobox", { name: "Time" });
+    expect(time).toHaveTextContent("8:00");
+    await userEvent.click(time);
+
+    for (const label of ["8:00", "12:00", "18:00", "22:00"]) {
+      expect(await screen.findByRole("option", { name: label })).toBeInTheDocument();
+    }
+
+    await userEvent.click(screen.getByRole("option", { name: "18:00" }));
+    expect(time).toHaveTextContent("18:00");
+  });
 });

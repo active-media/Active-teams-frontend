@@ -2,6 +2,7 @@ import React, { useContext, useState, useEffect } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { AuthContext } from "../contexts/AuthContext";
 import { normalizeRole } from "../utils/roleNormalizer";
+import { canAccessRoute, isSupremeAdminUser } from "../utils/roleAccess";
 import { Box, Typography, Paper, Button, CircularProgress } from "@mui/material";
 import Block from "@mui/icons-material/Block";
 
@@ -81,12 +82,12 @@ const withAuthCheck = (WrappedComponent, allowedRoles = [], requiresCell = false
 
     const userRole = user.role;
     const normalizedUserRole = normalizeRole(userRole);
-    const isSupremeAdmin = user.is_supreme_admin || normalizedUserRole === "superadmin" || user.email === "plaatjiessamuel98@gmail.com" || user.email === "tkgenia1234@gmail.com";
+    const isSupremeAdmin = isSupremeAdminUser(user);
     const isCustomRole = !SYSTEM_ROLES.includes(normalizedUserRole);
     const isReportingRoute = location.pathname.startsWith("/reports") || location.pathname.startsWith("/reporting");
     const normalizedAllowedRoles = allowedRoles.map(normalizeRole);
 
-    if (strictRoleCheck && !normalizedAllowedRoles.includes(normalizedUserRole)) {
+    if (strictRoleCheck && !canAccessRoute({ user, allowedRoles, strictRoleCheck: true })) {
       return <Navigate to="/" replace />;
     }
 
@@ -126,7 +127,7 @@ const withAuthCheck = (WrappedComponent, allowedRoles = [], requiresCell = false
         return <WrappedComponent {...props} />;
       }
       
-      const isLeaderPage = allowedRoles.includes('leader') || allowedRoles.includes('leaderat12');
+      const isLeaderPage = normalizedAllowedRoles.includes('leader') || normalizedAllowedRoles.includes('leaderat12');
       const isAdminPage = allowedRoles.includes('admin');
       
       if (isLeaderPage) {
@@ -198,20 +199,8 @@ const withAuthCheck = (WrappedComponent, allowedRoles = [], requiresCell = false
       );
     }
 
-    if (normalizedAllowedRoles.includes(normalizedUserRole)) {
+    if (canAccessRoute({ user, allowedRoles })) {
       console.log('System role', userRole, 'access granted');
-      return <WrappedComponent {...props} />;
-    }
-
-    const userLevel = ROLE_HIERARCHY[normalizedUserRole] || 0;
-    
-    const hasHierarchyAccess = allowedRoles.some(role => {
-      const roleLevel = ROLE_HIERARCHY[normalizeRole(role)] || 0;
-      return userLevel >= roleLevel;
-    });
-    
-    if (hasHierarchyAccess) {
-      console.log('Hierarchy access granted for', userRole);
       return <WrappedComponent {...props} />;
     }
 

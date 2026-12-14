@@ -39,6 +39,7 @@ import { useState, useEffect, useContext, useRef } from 'react';
 import { AuthContext } from '../contexts/AuthContext';
 import { normalizeRole, SYSTEM_ROLES, ROLE_HIERARCHY } from '../utils/roleNormalizer';
 import { API_BASE } from '../api/config';
+import { isSupremeAdminUser } from '../utils/roleAccess';
 import logo from "../assets/active-teams.png"
 
 const BODY = "'Figtree', system-ui, sans-serif";
@@ -104,13 +105,13 @@ const allMenuItems = [
   { 
     label: 'REPORTING', 
     divider: true, 
-    roles: ['admin'] 
+    roles: ['admin', 'leader', 'leaderat12'] 
   },
   { 
     label: 'Reports', 
     path: '/reports', 
     icon: Description, 
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   { 
@@ -124,14 +125,14 @@ const allMenuItems = [
     label: 'Reporting Dashboard', 
     path: '/reporting/dashboard', 
     icon: BarChart, 
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   {
     label: 'Report History',
     path: '/reporting/history',
     icon: AccessTime,
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   { 
@@ -283,7 +284,7 @@ export default function Sidebar({ mode, setMode, installPromptEvent, onInstallPr
       }
 
       const userRole = normalizeRole(user?.role);
-      const isSupremeAdmin = user?.is_supreme_admin || user?.email === "tkgenia1234@gmail.com";
+      const isSupremeAdmin = isSupremeAdminUser(user);
       const isCustomRole = !SYSTEM_ROLES.includes(normalizeRole(userRole));
 
       if (isSupremeAdmin) {

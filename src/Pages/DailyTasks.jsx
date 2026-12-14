@@ -1257,7 +1257,7 @@ export default function DailyTasks() {
   const [customDateRange, setCustomDateRange] = useState({ start: "", end: "" });
   const [selectedPeople, setSelectedPeople] = useState([]);
   const [teamPeopleObjects, setTeamPeopleObjects] = useState([]);
-  const [batchSize, setBatchSize] = useState(50);
+  const [batchSize, setBatchSize] = useState(100);
   const [canViewTeam, setCanViewTeam] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -1992,6 +1992,8 @@ export default function DailyTasks() {
               <MapPin size={16} />
               Visit Task
             </button>
+            {
+              isAdmin && (
             <button
               className="dt-btn dt-btn--teal"
               onClick={() => {
@@ -2001,7 +2003,8 @@ export default function DailyTasks() {
             >
               <Plus size={16} />
               New Task Type
-            </button>
+            </button>)
+            }
           </div>
         </div>
 
