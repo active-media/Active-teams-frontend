@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { Box, IconButton } from "@mui/material";
 import Brightness4Icon from "@mui/icons-material/Brightness4";
@@ -10,14 +10,13 @@ import styles from "../styles/AuthPage.module.css";
 // Only the <Outlet/> content (the actual Login/Signup fields) swaps when
 // the route changes — the shell, logo and media panel never remount,
 // which is what lets the two sides slide instead of jump-cutting.
-// Static image shown while the video loads (and if it fails to load).
+const AUTH_MEDIA = "/active%20teams.gif";
 const MEDIA_FALLBACK = "/home.jpg";
 
 const AuthPage = ({ mode, setMode }) => {
   const location = useLocation();
   const authMode = location.pathname === "/signup" ? "signup" : "login";
   const isDark = mode === "dark";
-  const [videoFailed, setVideoFailed] = useState(false);
 
   return (
     <Box className={styles.authPage} data-authmode={authMode} data-theme={mode}>
@@ -70,28 +69,17 @@ const AuthPage = ({ mode, setMode }) => {
 
           {/* ---- Media side ---- */}
           <Box className={styles.mediaPanel}>
-            {videoFailed ? (
-              /* Shown when the video can't load (slow network / unsupported). */
-              <img
-                className={styles.authVideo}
-                src={MEDIA_FALLBACK}
-                alt=""
-                aria-hidden="true"
-              />
-            ) : (
-              <video
-                className={styles.authVideo}
-                src="/active%20teas.mp4"
-                poster={MEDIA_FALLBACK}
-                autoPlay
-                loop
-                muted
-                playsInline
-                aria-hidden="true"
-                tabIndex={-1}
-                onError={() => setVideoFailed(true)}
-              />
-            )}
+            <img
+              className={styles.authVideo}
+              src={AUTH_MEDIA}
+              onError={(e) => {
+                if (e.currentTarget.src !== `${window.location.origin}${MEDIA_FALLBACK}`) {
+                  e.currentTarget.src = MEDIA_FALLBACK;
+                }
+              }}
+              alt=""
+              aria-hidden="true"
+            />
           </Box>
         </Box>
       </Box>
