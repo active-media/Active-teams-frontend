@@ -24,6 +24,7 @@ export function buildQueryString(params = {}) {
   if (params.format) query.set("format", params.format);
   if (params.limit != null) query.set("limit", String(params.limit));
   if (params.organization) query.set("organization", params.organization);
+  if (params.leader_id) query.set("leader_id", params.leader_id);
   if (params.scope) query.set("scope", params.scope);
 
   return query.toString();
@@ -79,6 +80,13 @@ const queryPath = (path, params) => {
 export function getCatalog(authFetch) {
   if (useFixtures) return Promise.resolve(REPORT_FIXTURES.catalog);
   return requestJson(authFetch, "/reporting/catalog");
+}
+
+export function getReportLeaders(authFetch, organization) {
+  if (useFixtures) return Promise.resolve([]);
+  const params = organization ? { organization } : {};
+  return requestJson(authFetch, queryPath("/reporting/leaders", params))
+    .then((result) => result.leaders || []);
 }
 
 export function getDashboard(authFetch, params = {}) {

@@ -14,6 +14,7 @@ import KpiGrid from "../features/reporting/components/KpiGrid";
 import PeriodPicker from "../features/reporting/components/PeriodPicker";
 import ReportEnvelopeView from "../features/reporting/components/ReportEnvelopeView";
 import { ComingSoonState, ReportErrorState } from "../features/reporting/components/ReportStates";
+import ReportLeaderSelect from "../features/reporting/components/ReportLeaderSelect";
 import { normalizeRole } from "../utils/roleNormalizer";
 
 function saveBlob(blob, filename) {
@@ -50,7 +51,9 @@ const location = useLocation();
   }));
   const [gender, setGender] = useState(() => searchParams.get("gender") || "");
   const [genderByPersonId, setGenderByPersonId] = useState({});
+  const leaderId = searchParams.get("leader_id") || "";
   const isSuper = Boolean(user?.is_supreme_admin) || normalizeRole(user?.role) === "superadmin";
+  const canFilterByLeader = isSuper || normalizeRole(user?.role) === "admin";
   // Keep these as primitive values so a gender-only URL update does not create a
   // new params object and trigger another report fetch.
   const campusParam = searchParams.get("campus") || undefined;
@@ -61,7 +64,17 @@ const location = useLocation();
       : { period: periodValue.period }),
     campus: campusParam,
     organization: organizationParam || organization || undefined,
-  }), [periodValue, campusParam, organizationParam, organization]);
+    leader_id: leaderId || undefined,
+  }), [periodValue, campusParam, organizationParam, organization, leaderId]);
+
+  const updateLeader = (nextLeaderId) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (nextLeaderId) next.set("leader_id", nextLeaderId);
+      else next.delete("leader_id");
+      return next;
+    }, { replace: true });
+  };
 
   // Mirror the selection into the URL so drill-down links (and the dashboard's links) keep it.
   useEffect(() => {
@@ -238,6 +251,15 @@ const location = useLocation();
 
       <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ mb: 2 }}>
         <PeriodPicker value={periodValue} onChange={(next) => setPeriodValue((previous) => ({ ...previous, ...next }))} resolvedLabel={envelope?.meta?.period?.label} />
+        {canFilterByLeader && (
+          <ReportLeaderSelect
+            authFetch={authFetch}
+            organization={params.organization}
+            value={leaderId}
+            onChange={updateLeader}
+            requiresOrganization={isSuper}
+          />
+        )}
         {selectedReport?.report_type === "twelve_tasks" && (
           <Box sx={{ mt: 1 }}>
             <TextField

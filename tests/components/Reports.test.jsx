@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import Reports from "../../src/Pages/Reports";
-import { exportReport, getCatalog, getReport } from "../../src/api/reportingApi";
+import { exportReport, getCatalog, getReport, getReportLeaders } from "../../src/api/reportingApi";
 import { makeAuthFetch, renderWithProviders } from "./helpers";
 
 vi.mock("../../src/api/reportingApi", () => ({
@@ -13,6 +13,7 @@ vi.mock("../../src/api/reportingApi", () => ({
   generateReport: vi.fn(),
   getCatalog: vi.fn(),
   getReport: vi.fn(),
+  getReportLeaders: vi.fn(),
 }));
 
 const envelope = {
@@ -38,16 +39,67 @@ const envelope = {
   series: [],
 };
 
-function renderReports(authFetch) {
+function renderReports(authFetch, auth, initialEntry = "/reports/twelve_tasks?period=thisMonth") {
   return renderWithProviders(
-    <MemoryRouter initialEntries={["/reports/twelve_tasks?period=thisMonth"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/reports/:reportType" element={<Reports />} />
       </Routes>
     </MemoryRouter>,
-    { authFetch },
+    { authFetch, auth },
   );
 }
+
+describe("Admin leader filter", () => {
+  test("preserves a leader selected in the URL while options load", async () => {
+    getCatalog.mockResolvedValue([
+      { report_type: "twelve_tasks", title: "Twelve Tasks", implemented: true },
+    ]);
+    getReport.mockResolvedValue(envelope);
+    getReportLeaders.mockResolvedValue([
+      { person_id: "leader-1", name: "Alex Leader", email: "alex@example.test" },
+    ]);
+
+    renderReports(
+      makeAuthFetch(),
+      { user: { role: "admin", Organization: "Example Org" } },
+      "/reports/twelve_tasks?period=thisMonth&leader_id=leader-1",
+    );
+    await userEvent.click(await screen.findByRole("combobox", { name: "Leader" }));
+    await screen.findByRole("option", { name: "Alex Leader" });
+
+    expect(getReport).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "twelve_tasks",
+      expect.objectContaining({ leader_id: "leader-1" }),
+    );
+  });
+
+  test("passes the selected leader to report requests", async () => {
+    getCatalog.mockResolvedValue([
+      { report_type: "twelve_tasks", title: "Twelve Tasks", implemented: true },
+    ]);
+    getReport.mockResolvedValue(envelope);
+    getReportLeaders.mockResolvedValue([
+      { person_id: "leader-1", name: "Alex Leader", email: "alex@example.test" },
+    ]);
+
+    renderReports(makeAuthFetch(), {
+      user: { role: "admin", Organization: "Example Org" },
+    });
+
+    await userEvent.click(await screen.findByRole("combobox", { name: "Leader" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Alex Leader" }));
+
+    await waitFor(() => {
+      expect(getReport).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "twelve_tasks",
+        expect.objectContaining({ leader_id: "leader-1" }),
+      );
+    });
+  });
+});
 
 describe("Twelve Tasks gender filter", () => {
   test("filters the initially fetched rows without fetching the report again", async () => {

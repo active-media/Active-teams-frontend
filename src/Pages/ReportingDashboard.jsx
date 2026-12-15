@@ -19,6 +19,8 @@ import { getDashboard } from "../api/reportingApi";
 import { ALL_CAMPUSES, DEFAULT_PERIOD } from "../features/reporting/constants";
 import CampusSelect from "../features/reporting/components/CampusSelect";
 import PeriodPicker from "../features/reporting/components/PeriodPicker";
+import ReportLeaderSelect from "../features/reporting/components/ReportLeaderSelect";
+import { normalizeRole } from "../utils/roleNormalizer";
 
 /* ------------------------------------------------------------------ */
 /* Response normalisers. If the backend field names differ, adjust     */
@@ -54,7 +56,7 @@ const KPI_ROUTES = {
 };
 
 /* Carry the dashboard's period, campus, and any organization context into the report. */
-const CARRIED_PARAMS = ["period", "start_date", "end_date", "custom", "campus", "organization", "org"];
+const CARRIED_PARAMS = ["period", "start_date", "end_date", "custom", "campus", "organization", "org", "leader_id"];
 
 function formatValue(item) {
   const raw = item.value;
@@ -409,7 +411,7 @@ function PerformanceTable({ table }) {
 /* ------------------------------------------------------------------ */
 
 export default function ReportingDashboard() {
-  const { authFetch } = useContext(AuthContext);
+  const { authFetch, user } = useContext(AuthContext);
   const [searchParams, setSearchParams] = useSearchParams();
   const [dashboard, setDashboard] = useState(null);
   const [error, setError] = useState(null);
@@ -423,12 +425,17 @@ export default function ReportingDashboard() {
     isCustom: searchParams.get("custom") === "true",
   };
   const campus = searchParams.get("campus") || ALL_CAMPUSES;
+  const organization = searchParams.get("organization") || searchParams.get("org") || "";
+  const leaderId = searchParams.get("leader_id") || "";
+  const isSuper = Boolean(user?.is_supreme_admin) || normalizeRole(user?.role) === "superadmin";
+  const canFilterByLeader = normalizeRole(user?.role) === "admin" || (isSuper && Boolean(organization));
   const requestParams = {
     ...(periodParams.start_date && periodParams.end_date
       ? { start_date: periodParams.start_date, end_date: periodParams.end_date }
       : { period: periodParams.period }),
     campus,
-    organization: searchParams.get("organization") || searchParams.get("org") || undefined,
+    organization: organization || undefined,
+    leader_id: leaderId || undefined,
   };
   const requestKey = JSON.stringify(requestParams);
 
@@ -455,6 +462,13 @@ export default function ReportingDashboard() {
     } else if (next.period) {
       updated.set("period", next.period);
     }
+    setSearchParams(updated);
+  };
+
+  const updateLeader = (nextLeaderId) => {
+    const updated = new URLSearchParams(searchParams);
+    if (nextLeaderId) updated.set("leader_id", nextLeaderId);
+    else updated.delete("leader_id");
     setSearchParams(updated);
   };
 
@@ -513,6 +527,15 @@ export default function ReportingDashboard() {
               setSearchParams(updated);
             }}
           />
+          {canFilterByLeader && (
+            <ReportLeaderSelect
+              authFetch={authFetch}
+              organization={organization || undefined}
+              value={leaderId}
+              onChange={updateLeader}
+              requiresOrganization={isSuper}
+            />
+          )}
         </Box>
       </Paper>
 
