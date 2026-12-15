@@ -95,7 +95,7 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
       setPage(0);
       setActiveTab(type === 'newPeople' ? 1 : type === 'consolidated' ? 2 : 0);
     }
-  }, [open]);
+  }, [open, type]);
 
   const normalizedData = useMemo(() => {
     if (!data || typeof data !== 'object') return { attendees: [], new_people: [], consolidations: [] };
@@ -401,7 +401,7 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
         }
       </DialogTitle>
 
-      <DialogContent dividers sx={{ maxHeight: isSmDown ? 420 : 540, overflowY: 'auto', p: isSmDown ? 1 : 2 }}>
+      <DialogContent dividers aria-busy={isLoading} sx={{ maxHeight: isSmDown ? 420 : 540, overflowY: 'auto', p: isSmDown ? 1 : 2 }}>
         <Tabs
           value={activeTab}
           onChange={(_, value) => {
@@ -417,6 +417,15 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
           })}
         </Tabs>
 
+        {isLoading ? (
+          <Box display="flex" flexDirection="column" alignItems="center" justifyContent="center" gap={1.5} py={8} role="status" aria-live="polite">
+            <CircularProgress color="primary" size={32} />
+            <Typography variant="body2" color="text.secondary">
+              Loading event stats...
+            </Typography>
+          </Box>
+        ) : (
+          <>
         {activeTab === 2 && (
           <Box
             sx={{
@@ -469,11 +478,7 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
        <></>
         )}
 
-        {isLoading ===true ? (
-          <Box display="flex" justifyContent="center" py={6}>
-            <CircularProgress />
-          </Box>
-        ) : filteredData.length === 0 ? (
+        {filteredData.length === 0 ? (
           <Typography variant="body2" color="text.secondary" textAlign="center" py={4}>
             {searchTerm ? 'No matching data found in this tab' : 'No data available for this tab'}
           </Typography>
@@ -523,6 +528,8 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
                 rowsPerPageOptions={[25, 50, 100]}
               />
             </Box>
+          </>
+        )}
           </>
         )}
       </DialogContent>

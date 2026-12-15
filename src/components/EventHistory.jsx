@@ -322,10 +322,10 @@ const EventHistory = React.memo(function EventHistory({
 
   if (isLoading && filtered.length === 0) {
     return (
-      <Paper variant="outlined" sx={{ borderRadius: "18px", border: `1px solid ${tokens.line}`, overflow: "hidden", width: "100%", height: gridHeight, minHeight: gridMinHeight, background: tokens.cardBg }}>
+      <Paper variant="outlined" aria-busy="true" aria-label="Loading event history" sx={{ borderRadius: "18px", border: `1px solid ${tokens.line}`, overflow: "hidden", width: "100%", height: gridHeight, minHeight: gridMinHeight, background: tokens.cardBg }}>
         <Box sx={{ p: isSm ? 1 : 2, display: "flex", flexDirection: "column", gap: 1 }}>
-          <Skeleton variant="rounded" height={headerH} sx={{ bgcolor: tokens.fieldBg }} />
-          {Array.from({ length: isSm ? 6 : 9 }).map((_, i) => <Skeleton key={i} variant="rounded" height={rowH} sx={{ bgcolor: tokens.fieldBg }} />)}
+          <Skeleton animation="wave" variant="rounded" height={headerH} sx={{ bgcolor: tokens.line }} />
+          {Array.from({ length: isSm ? 6 : 9 }).map((_, i) => <Skeleton key={i} animation="wave" variant="rounded" height={rowH} sx={{ bgcolor: tokens.line }} />)}
         </Box>
       </Paper>
     );

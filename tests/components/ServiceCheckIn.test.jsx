@@ -146,6 +146,11 @@ vi.mock("../../src/components/EventHistory", async () => {
               { onClick: () => props.onViewDetails(ev, []) },
               "View Details",
             ),
+            React.createElement(
+              "button",
+              { onClick: () => props.onViewEventStats(ev) },
+              "View Event Stats",
+            ),
           ),
         ),
       ),
@@ -159,7 +164,11 @@ vi.mock("../../src/components/EventHistoryModal", async () => {
       props.open
         ? React.createElement(
             "div",
-            { "data-testid": "event-history-modal", "data-type": props.type },
+            {
+              "data-testid": "event-history-modal",
+              "data-type": props.type,
+              "data-loading": String(Boolean(props.isLoading)),
+            },
             React.createElement("button", { onClick: props.onClose }, "Close History"),
           )
         : null,
@@ -621,6 +630,74 @@ describe("ServiceCheckIn page actions", () => {
 
     const modal = await screen.findByTestId("event-history-modal");
     expect(modal).toHaveAttribute("data-type", "attendance");
+  });
+
+  test("viewing event stats keeps the modal loader visible while stats are fetched", async () => {
+    let resolveStats;
+    const routes = makeAuthFetch([
+      { method: "GET", url: "/events/eventsdata", data: { events: [makeEvent({
+        id: "evt_stats",
+        session_id: "session-stats",
+        eventName: "Completed Service",
+        status: "complete",
+      })] } },
+      { method: "GET", url: "/cache/people", data: { success: true, cached_data: [amy] } },
+      { method: "POST", url: "/cache/people/refresh", data: { success: true } },
+      { method: "GET", url: "/service-checkin/real-time-data", data: makeRealtime() },
+      {
+        method: "GET",
+        url: "/service-checkin/events-history",
+        handler: () => new Promise((resolve) => { resolveStats = resolve; }),
+      },
+    ]);
+    renderPage(routes);
+    await screen.findByText("Amy Ndlovu");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Event History" }));
+    const historyRow = await screen.findByTestId("history-evt_stats");
+    fireEvent.click(within(historyRow).getByText("View Event Stats"));
+
+    const modal = await screen.findByTestId("event-history-modal");
+    expect(modal).toHaveAttribute("data-loading", "true");
+
+    await act(async () => {
+      resolveStats(jsonResponse({ attendees: [], new_people: [], consolidations: [] }));
+    });
+    await waitFor(() => expect(modal).toHaveAttribute("data-loading", "false"));
+  });
+
+  test("viewing event stats shows the loader even when the response is fast", async () => {
+    const routes = makeAuthFetch([
+      {
+        method: "GET",
+        url: "/events/eventsdata",
+        data: {
+          events: [makeEvent({
+            id: "evt_fast_stats",
+            session_id: "session-fast-stats",
+            status: "complete",
+          })],
+        },
+      },
+      { method: "GET", url: "/cache/people", data: { success: true, cached_data: [amy] } },
+      { method: "POST", url: "/cache/people/refresh", data: { success: true } },
+      { method: "GET", url: "/service-checkin/real-time-data", data: makeRealtime() },
+      {
+        method: "GET",
+        url: "/service-checkin/events-history",
+        data: { attendees: [amy], new_people: [], consolidations: [] },
+      },
+    ]);
+    renderPage(routes);
+    await screen.findByText("Amy Ndlovu");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Event History" }));
+    const historyRow = await screen.findByTestId("history-evt_fast_stats");
+    fireEvent.click(within(historyRow).getByText("View Event Stats"));
+
+    const modal = await screen.findByTestId("event-history-modal");
+    expect(modal).toHaveAttribute("data-loading", "true");
+    await waitFor(() => expect(modal).toHaveAttribute("data-loading", "false"));
   });
 
   test("present modal lists present attendees, exports, and can remove", async () => {

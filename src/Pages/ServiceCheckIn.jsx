@@ -108,6 +108,7 @@ const DISPLAY = "'Bricolage Grotesque', 'Figtree', system-ui, sans-serif";
 const BODY = "'Figtree', system-ui, sans-serif";
 
 const CACHE_DURATION = 5 * 60 * 1000;
+const EVENT_STATS_MIN_LOADING_MS = 300;
 
 function buildSearchableText(person) {
   const leaderText = Array.isArray(person.leaders)
@@ -340,7 +341,9 @@ function ServiceCheckIn() {
     event: null,
     type: null,
     data: [],
+    isLoading: false,
   });
+  const eventStatsRequestRef = useRef(0);
   const [formData, setFormData] = useState(emptyForm);
   const [, setContextMenu] = useState({
     mouseX: null,
@@ -1969,16 +1972,27 @@ function ServiceCheckIn() {
     setEditingPerson(null); setFormData(emptyForm); setOpenDialog(true);
   }, [currentSessionId]);
 
-  const handleViewEventDetails = useCallback((event, data) => { setEventHistoryModal({ open: true, event, type: "attendance", data: data || [] }); }, []);
+  const handleViewEventDetails = useCallback((event, data) => {
+    eventStatsRequestRef.current += 1;
+    setEventHistoryModal({
+      open: true,
+      event,
+      type: "attendance",
+      data: data || [],
+      isLoading: false,
+    });
+  }, []);
 
   // Declared before handleViewNewPeople / handleViewConsolidated, which call it.
-  const handleViewEventStats = useCallback(async (row,type="attendance") => {
-    const sessionId = row?.session_id
+  const handleViewEventStats = useCallback(async (row, type = "attendance") => {
+    const sessionId = row?.session_id;
     if (!sessionId) {
       toast.error("This event does not have a session id for stats.");
       return;
     }
 
+    const requestId = ++eventStatsRequestRef.current;
+    const loadingStartedAt = Date.now();
     try {
       setEventHistoryModal({ open: true, event: row, type: type, data: [], isLoading: true });
       const response = await authFetch(`${BASE_URL}/service-checkin/events-history?session_id=${encodeURIComponent(sessionId)}`);
@@ -1986,6 +2000,13 @@ function ServiceCheckIn() {
       if (!response.ok) {
         throw new Error(payload?.detail || "Unable to load event stats");
       }
+
+      const remainingLoadingTime =
+        EVENT_STATS_MIN_LOADING_MS - (Date.now() - loadingStartedAt);
+      if (remainingLoadingTime > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remainingLoadingTime));
+      }
+      if (requestId !== eventStatsRequestRef.current) return;
 
       const eventData = payload && typeof payload === 'object' ? payload : {};
       setEventHistoryModal({
@@ -1998,22 +2019,21 @@ function ServiceCheckIn() {
         },
         type: type,
         data: eventData,
-        // isLoading: false,
+        isLoading: false,
       });
     } catch (error) {
+      if (requestId !== eventStatsRequestRef.current) return;
       console.error("Failed to fetch event stats", error);
       toast.error(error.message || "Unable to load event stats.");
       setEventHistoryModal({ open: false, event: null, type: null, data: [], isLoading: false });
     }
   }, [authFetch]);
 
-  const handleViewNewPeople = useCallback((event, data) => {
-    setEventHistoryModal({ open: true, event, type: "newPeople", data: data || [] });
+  const handleViewNewPeople = useCallback((event) => {
     handleViewEventStats(event, "newPeople");
   }, [handleViewEventStats]);
 
-  const handleViewConsolidated = useCallback((event, data) => {
-    setEventHistoryModal({ open: true, event, type: "consolidated", data: data || [] });
+  const handleViewConsolidated = useCallback((event) => {
     handleViewEventStats(event, "consolidated");
   }, [handleViewEventStats]);
 
@@ -2858,17 +2878,20 @@ const mainColumns = useMemo(() => {
 
       <EventHistoryModal
         open={eventHistoryModal.open}
-        onClose={() =>
+        onClose={() => {
+          eventStatsRequestRef.current += 1;
           setEventHistoryModal({
             open: false,
             event: null,
             type: null,
             data: [],
-          })
-        }
+            isLoading: false,
+          });
+        }}
         event={eventHistoryModal.event}
         type={eventHistoryModal.type}
         data={eventHistoryModal.data}
+        isLoading={eventHistoryModal.isLoading}
       />
 
       <ConsolidationModal
