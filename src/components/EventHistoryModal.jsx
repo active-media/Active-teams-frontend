@@ -67,11 +67,12 @@ const buildSearchText = (item = {}) => {
   const fields = [
     item.name || item.person_name || '',
     item.surname || item.person_surname || '',
+    item.full_name || item.fullName || '',
     item.email || item.person_email || '',
     item.phone || item.person_phone || '',
-    item.leader1 || '',
-    item.leader12 || '',
-    item.leader144 || '',
+    item.leader1 || item.leader_at_1 || '',
+    item.leader12 || item.leader_at_12 || '',
+    item.leader144 || item.leader_at_144 || '',
     item.assigned_to || '',
     item.decision_type || item.consolidation_type || '',
     item.status || '',
@@ -192,42 +193,40 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
     const rows = filteredData.map((item) => {
       if (activeTab === 1) {
         return [
-          // item.name || '',
-          // item.surname || '',
-          item.full_name || '',
-          item.email || '',
-          item.phone || '',
-          item.gender || '',
-          item.invitedBy || item.invited_by || '',
-          getLeader(item, ['leader1', 'leader_at_1'], ''),
-          getLeader(item, ['leader12', 'leader_at_12'], ''),
-          getLeader(item, ['leader144', 'leader_at_144'], ''),
+          item.full_name || [item.name, item.surname].filter(Boolean).join(" ") || "",
+          item.email || item.person_email || "",
+          item.phone || item.person_phone || "",
+          item.gender || "",
+          item.invitedBy || item.invited_by || "",
+          getLeader(item, ['leader1', 'leader_at_1', 'leader_1'], ''),
+          getLeader(item, ['leader12', 'leader_at_12', 'leader_12'], ''),
+          getLeader(item, ['leader144', 'leader_at_144', 'leader_144'], ''),
         ];
       }
 
       if (activeTab === 2) {
         return [
-          item.person_name || item.name || '',
-          item.person_surname || item.surname || '',
-          item.person_email || item.email || '',
-          item.person_phone || item.phone || '',
-          item.decision_type || item.consolidation_type || '',
-          item.assigned_to || item.assignedTo || '',
-          item.status || '',
-          getLeader(item, ['leader1', 'leader_at_1'], ''),
-          getLeader(item, ['leader12', 'leader_at_12'], ''),
-          getLeader(item, ['leader144', 'leader_at_144'], ''),
+          item.person_name || item.name || "",
+          item.person_surname || item.surname || "",
+          item.person_email || item.email || "",
+          item.person_phone || item.phone || "",
+          item.decision_type || item.consolidation_type || "",
+          item.assigned_to || item.assignedTo || "",
+          item.status || "",
+          getLeader(item, ['leader1', 'leader_at_1', 'leader_1'], ''),
+          getLeader(item, ['leader12', 'leader_at_12', 'leader_12'], ''),
+          getLeader(item, ['leader144', 'leader_at_144', 'leader_144'], ''),
         ];
       }
 
       return [
-        item.name || '',
-        item.surname || '',
-        item.email || '',
-        item.phone || '',
-        getLeader(item, ['leader1', 'leader_at_1'], ''),
-        getLeader(item, ['leader12', 'leader_at_12'], ''),
-        getLeader(item, ['leader144', 'leader_at_144'], ''),
+        item.name || "",
+        item.surname || "",
+        item.email || item.person_email || "",
+        item.phone || item.person_phone || "",
+        getLeader(item, ['leader1', 'leader_at_1', 'leader_1'], ''),
+        getLeader(item, ['leader12', 'leader_at_12', 'leader_12'], ''),
+        getLeader(item, ['leader144', 'leader_at_144', 'leader_144'], ''),
       ];
     });
 
@@ -286,16 +285,21 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
             <Typography variant="body2" color="text.secondary">📞 {item.phone || item.person_phone || '—'}</Typography>
           )}
 
-          {(hasLeaderValue(item.leader1) || hasLeaderValue(item.leader12) || hasLeaderValue(item.leader144)) && (
+          {(() => {
+            const l1 = getLeader(item, ['leader1', 'leader_at_1', 'leader_1'], '');
+            const l12 = getLeader(item, ['leader12', 'leader_at_12', 'leader_12'], '');
+            const l144 = getLeader(item, ['leader144', 'leader_at_144', 'leader_144'], '');
+            return (hasLeaderValue(l1) || hasLeaderValue(l12) || hasLeaderValue(l144)) ? (
             <>
               <Divider sx={{ my: 0.5 }} />
               <Stack direction="row" spacing={0.5} flexWrap="wrap" gap={0.5}>
-                {hasLeaderValue(item.leader1) && <Chip label={`@1: ${displayLeader(item.leader1)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
-                {hasLeaderValue(item.leader12) && <Chip label={`@12: ${displayLeader(item.leader12)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
-                {hasLeaderValue(item.leader144) && <Chip label={`@144: ${displayLeader(item.leader144)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(l1) && <Chip label={`@1: ${displayLeader(l1)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(l12) && <Chip label={`@12: ${displayLeader(l12)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(l144) && <Chip label={`@144: ${displayLeader(l144)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
               </Stack>
             </>
-          )}
+            ) : null;
+          })()}
 
           {activeTab === 2 && (
             <>
@@ -320,9 +324,9 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
       </TableCell>
       <TableCell>{item.email || item.person_email || '—'}</TableCell>
       <TableCell>{item.phone || item.person_phone || '—'}</TableCell>
-      <TableCell>{getLeader(item, ['leader_at_1', 'leader1'])}</TableCell>
-      <TableCell>{getLeader(item, ['leader_at_12', 'leader12'])}</TableCell>
-      <TableCell>{getLeader(item, ['leader_at_144', 'leader144'])}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_1', 'leader1', 'leader_1'])}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_12', 'leader12', 'leader_12'])}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_144', 'leader144', 'leader_144'])}</TableCell>
       {activeTab === 2 && (
         <>
           <TableCell>{item.decision_type || item.consolidation_type || '—'}</TableCell>

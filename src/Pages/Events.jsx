@@ -3062,76 +3062,88 @@ const getFilteredEventTypes = (allEventTypes) => {
   const handleDeleteEvent = useCallback(
     async (event) => {
       if (
-        window.confirm(`Are you sure you want to delete "${event.eventName}"?`)
+        window.confirm(`Are you sure you want to delete "${event.eventName || event.event_name || "this event"}"?`)
       ) {
         try {
-          let eventId = event._id;
-          if (eventId && eventId.includes("_")) {
-            const parts = eventId.split("_");
+          let eventId = event?.event_id || event?._id || event?.id;
+          if (eventId && String(eventId).includes("_")) {
+            const parts = String(eventId).split("_");
             if (parts.length > 0 && isValidObjectId(parts[0])) {
               eventId = parts[0];
             }
           }
 
-          const response = await authFetch(`${BACKEND_URL}/events/${event?.event_id}/${event?.eventName}/${event?.eventType}`, {
-            method: "DELETE",
-          });
+          const eventName = event?.eventName || event?.event_name || event?.name || "event";
+          const eventTypeName =
+            event?.eventType ||
+            event?.event_type ||
+            event?.eventTypeName ||
+            selectedEventTypeFilter ||
+            "Cells";
 
-          if (response.ok || response.status === 200) {
-            const refreshParams = {
-              page: currentPage,
-              limit: rowsPerPage,
-              start_date: DEFAULT_API_START_DATE,
-              _t: Date.now(),
-            };
-
-            if (selectedEventTypeFilter && selectedEventTypeFilter !== "all") {
-              refreshParams.event_type = selectedEventTypeFilter;
-            }
-
-            if (selectedStatus && selectedStatus !== "all") {
-              refreshParams.status = selectedStatus;
-            }
-
-            if (searchQuery && searchQuery.trim()) {
-              refreshParams.search = searchQuery.trim();
-            }
-
-            if (isSmallGatheringEventType(selectedEventTypeFilter, eventTypes)) {
-              if (isLeaderAt12) {
-                refreshParams.leader_at_12_view = true;
-                refreshParams.include_subordinate_cells = true;
-
-                if (currentUserLeaderAt1) {
-                  refreshParams.leader_at_1_identifier = currentUserLeaderAt1;
-                }
-
-                if (viewFilter === "personal") {
-                  refreshParams.show_personal_cells = true;
-                  refreshParams.personal = true;
-                } else {
-                  refreshParams.show_all_authorized = true;
-                }
-              } else if (isAdmin && viewFilter === "personal") {
-                refreshParams.personal = true;
-              }
-            }
-
-            await fetchEvents(refreshParams, true);
-
-            toast.success("Event deleted successfully!");
+          if (!eventId) {
+            toast.error("Cannot delete event: missing event ID.");
+            return;
           }
+
+          const response = await authFetch(
+            `${BACKEND_URL}/events/${encodeURIComponent(String(eventId))}/${encodeURIComponent(String(eventName))}/${encodeURIComponent(String(eventTypeName))}`,
+            { method: "DELETE" },
+          );
+
+          if (!response.ok) {
+            const err = await response.json().catch(() => ({}));
+            throw new Error(err?.detail || err?.message || `Failed to delete event (${response.status})`);
+          }
+
+          const refreshParams = {
+            page: currentPage,
+            limit: rowsPerPage,
+            start_date: DEFAULT_API_START_DATE,
+            _t: Date.now(),
+          };
+
+          if (selectedEventTypeFilter && selectedEventTypeFilter !== "all") {
+            refreshParams.event_type = selectedEventTypeFilter;
+          }
+
+          if (selectedStatus && selectedStatus !== "all") {
+            refreshParams.status = selectedStatus;
+          }
+
+          if (searchQuery && searchQuery.trim()) {
+            refreshParams.search = searchQuery.trim();
+          }
+
+          if (isSmallGatheringEventType(selectedEventTypeFilter, eventTypes)) {
+            if (isLeaderAt12) {
+              refreshParams.leader_at_12_view = true;
+              refreshParams.include_subordinate_cells = true;
+
+              if (currentUserLeaderAt1) {
+                refreshParams.leader_at_1_identifier = currentUserLeaderAt1;
+              }
+
+              if (viewFilter === "personal") {
+                refreshParams.show_personal_cells = true;
+                refreshParams.personal = true;
+              } else {
+                refreshParams.show_all_authorized = true;
+              }
+            } else if (isAdmin && viewFilter === "personal") {
+              refreshParams.personal = true;
+            }
+          }
+
+          await fetchEvents(refreshParams, true);
+          toast.success("Event deleted successfully!");
         } catch (error) {
           console.error("Error deleting event:", error);
-
-          let errorMessage = "Failed to delete event";
-          if (error.response?.data) {
-            errorMessage =
-              error.response.data.detail || error.response.data.message;
-          } else if (error.message) {
-            errorMessage = error.message;
-          }
-
+          const errorMessage =
+            error?.response?.data?.detail ||
+            error?.response?.data?.message ||
+            error?.message ||
+            "Failed to delete event";
           toast.error(`Error: ${errorMessage}`);
         }
       }

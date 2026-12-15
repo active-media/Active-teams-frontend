@@ -49,6 +49,12 @@ const location = useLocation();
     isCustom: searchParams.get("custom") === "true",
   }));
   const [gender, setGender] = useState(() => searchParams.get("gender") || "");
+  const isAdminLike = Boolean(user?.is_supreme_admin) || ["admin", "superadmin", "super_admin", "supremeadmin"].includes(normalizeRole(user?.role));
+  const [scopeView, setScopeView] = useState(() => {
+    const q = (searchParams.get("view") || "").toLowerCase();
+    if (q === "all" || q === "personal") return q;
+    return isAdminLike ? "all" : "personal";
+  });
   const [genderByPersonId, setGenderByPersonId] = useState({});
   const [selectedSessionId, setSelectedSessionId] = useState(
     () => searchParams.get("session_id") || "",
@@ -75,6 +81,7 @@ const location = useLocation();
       : { period: periodValue.period }),
     campus: campusParam,
     organization: organizationParam || organization || undefined,
+    ...(isAdminLike ? { view: scopeView } : {}),
     ...(isServiceTarget && selectedGlobalEvent
       ? {
           session_id: selectedGlobalEvent.session_id,
@@ -83,7 +90,7 @@ const location = useLocation();
           ),
         }
       : {}),
-  }), [periodValue, campusParam, organizationParam, organization, isServiceTarget, selectedGlobalEvent]);
+  }), [periodValue, campusParam, organizationParam, organization, isAdminLike, scopeView, isServiceTarget, selectedGlobalEvent]);
 
   const reportStart = envelope?.meta?.period?.start || "";
   const reportEnd = envelope?.meta?.period?.end || "";
@@ -92,7 +99,7 @@ const location = useLocation();
   useEffect(() => {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      ["period", "start_date", "end_date", "custom", "gender", "session_id", "actuals_service"].forEach((key) => next.delete(key));
+      ["period", "start_date", "end_date", "custom", "gender", "session_id", "actuals_service", "view"].forEach((key) => next.delete(key));
       if (periodValue.isCustom) {
         next.set("custom", "true");
         if (periodValue.start_date) next.set("start_date", periodValue.start_date);
@@ -102,9 +109,10 @@ const location = useLocation();
       }
       if (gender) next.set("gender", gender);
       if (isServiceTarget && selectedSessionId) next.set("session_id", selectedSessionId);
+      if (isAdminLike && scopeView) next.set("view", scopeView);
       return next;
     }, { replace: true });
-  }, [periodValue, gender, isServiceTarget, selectedSessionId, setSearchParams]);
+  }, [periodValue, gender, isServiceTarget, selectedSessionId, isAdminLike, scopeView, setSearchParams]);
 
   useEffect(() => {
     let active = true;
@@ -327,6 +335,20 @@ const location = useLocation();
           }}
           resolvedLabel={envelope?.meta?.period?.label}
         />
+        {isAdminLike && (
+          <TextField
+            select
+            size="small"
+            label="Report view"
+            value={scopeView}
+            onChange={(event) => setScopeView(event.target.value)}
+            sx={{ minWidth: 220 }}
+            helperText={scopeView === "personal" ? "Shows your report + disciples under you" : "Shows whole organisation"}
+          >
+            <MenuItem value="all">All (organisation)</MenuItem>
+            <MenuItem value="personal">My report & disciples</MenuItem>
+          </TextField>
+        )}
         {isServiceTarget && (
           <TextField
             select

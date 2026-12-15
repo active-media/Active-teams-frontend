@@ -111,14 +111,15 @@ const CACHE_DURATION = 5 * 60 * 1000;
 
 function buildSearchableText(person) {
   const leaderText = Array.isArray(person.leaders)
-    ? person.leaders.map((l) => l.name || "").join(" ")
+    ? person.leaders.map((l) => l?.name || l?.fullName || (typeof l === "string" ? l : "")).join(" ")
     : [
-        person.leader1 || person["Leader @1"] || "",
-        person.leader12 || person["Leader @12"] || "",
-        person.leader144 || person["Leader @144"] || "",
+        person.leader1 || person["Leader @1"] || person.leader_at_1 || "",
+        person.leader12 || person["Leader @12"] || person.leader_at_12 || "",
+        person.leader144 || person["Leader @144"] || person.leader_at_144 || "",
       ].join(" ");
 
   return [
+    person.full_name || person.fullName || "",
     person.name || person.Name || "",
     person.surname || person.Surname || "",
     person.email || person.Email || "",
@@ -1017,19 +1018,27 @@ function ServiceCheckIn() {
 
   const modalFilteredAttendees = useMemo(() => {
     const full = (realTimeData?.present_attendees || []).map((a) => {
-      const fp = attendeeMap.get(a.id || a._id) || {};
+      const fp = attendeeMap.get(a.id || a._id || a.person_id) || {};
+      const name = fp.name || a.name || "";
+      const surname = fp.surname || a.surname || "";
+      const fullName =
+        fp.full_name ||
+        a.full_name ||
+        [name, surname].filter(Boolean).join(" ").trim();
       return {
         ...a,
         ...fp,
-        name: fp.full_name || a.name || "",
+        full_name: fullName,
+        name,
+        surname,
         email: fp.email || a.email || "",
-        phone: fp.phone || fp.number || a.phone || "",
-        number: fp.number || fp.phone || a.number || "",
-        leader1: fp.leader1 || a.leader1 || "",
-        leader12: fp.leader12 || a.leader12 || "",
-        leader144: fp.leader144 || a.leader144 || "",
-        id: a.id || a._id,
-        _id: a.id || a._id,
+        phone: fp.phone || fp.number || a.phone || a.number || "",
+        number: fp.number || fp.phone || a.number || a.phone || "",
+        leader1: fp.leader1 || a.leader1 || a.leader_at_1 || "",
+        leader12: fp.leader12 || a.leader12 || a.leader_at_12 || "",
+        leader144: fp.leader144 || a.leader144 || a.leader_at_144 || "",
+        id: a.id || a._id || a.person_id,
+        _id: a.id || a._id || a.person_id,
       };
     });
     const sorted = [...full].sort((a, b) =>
@@ -1470,6 +1479,28 @@ function ServiceCheckIn() {
     return { leader: leaderEntries[0].name, level: leaderEntries[0].level, hasLeader: true };
   }, [normalizeLeaderValue]);
 
+  // New-person tasks should be assigned to Leader @12 (not the lowest/highest available leader).
+  const getLeaderAt12 = useCallback((person) => {
+    if (!person) return { leader: "No Leader Assigned", level: 12, hasLeader: false };
+
+    if (Array.isArray(person.leaders) && person.leaders.length > 0) {
+      const l12 = person.leaders.find((leader) => {
+        const level = leader?.level ?? leader?.Level ?? leader?.leader_level ?? leader?.leaderLevel;
+        return Number(level) === 12;
+      });
+      const name = normalizeLeaderValue(l12?.name || l12?.full_name || l12?.leader_name || l12?.leaderName);
+      if (name) return { leader: name, level: 12, hasLeader: true };
+    }
+
+    const keys = ["leader12", "leaderAt12", "leader_at_12", "Leader @12", "Leader at 12"];
+    for (const key of keys) {
+      const value = normalizeLeaderValue(person?.[key]);
+      if (value) return { leader: value, level: 12, hasLeader: true };
+    }
+
+    return { leader: "No Leader Assigned", level: 12, hasLeader: false };
+  }, [normalizeLeaderValue]);
+
   // Helper function to resolve leader email from person object
   const resolveLeaderEmail = useCallback((leaderName, person) => {
     if (!leaderName || !person) return "";
@@ -1639,7 +1670,8 @@ function ServiceCheckIn() {
       fetchRealTimeEventData(currentSessionId).then(fd => { if (fd) commitRealTimeData(fd); });
 
       try {
-        const leaderInfo = getHighestAvailableLeader(newPersonForGrid);
+        // New person tasks must be assigned to Leader @12 (not lowest/highest available leader).
+        const leaderInfo = getLeaderAt12(newPersonForGrid);
         if (leaderInfo.hasLeader) {
           const resolvedLeaderEmail = resolveLeaderEmail(leaderInfo.leader, newPersonForGrid);
           if (resolvedLeaderEmail) {
@@ -2601,7 +2633,23 @@ const mainColumns = useMemo(() => {
           <Button variant="outlined" size="small" startIcon={<DownloadIcon />}
             sx={{ ...sharedOutlinedBtnSx(modalTokens), height: 38, px: 1.5 }}
             onClick={() => exportToExcel(
-              modalFilteredAttendees.map(a => ({ Name: a.name, Surname: a.surname, Email: a.email, Phone: a.phone, "Leader @1": a.leader1, "Leader @12": a.leader12, "Leader @144": a.leader144, CheckIn_Time: a.time || "", Status: "Present" })),
+              modalFilteredAttendees.map((a) => {
+                const full = (a.full_name || [a.name, a.surname].filter(Boolean).join(" ")).trim();
+                const nameParts = full ? full.split(/\s+/) : [];
+                const firstName = a.name || nameParts[0] || "";
+                const surname = a.surname || nameParts.slice(1).join(" ") || "";
+                return {
+                  Name: firstName,
+                  Surname: surname,
+                  Email: a.email || "",
+                  Phone: a.phone || a.number || "",
+                  "Leader @1": a.leader1 || a.leader_at_1 || "",
+                  "Leader @12": a.leader12 || a.leader_at_12 || "",
+                  "Leader @144": a.leader144 || a.leader_at_144 || "",
+                  CheckIn_Time: a.time || a.checkin_time || a.check_in_time || a.created_at || "",
+                  Status: "Present",
+                };
+              }),
               `Present_Attendees_${cleanEventId(currentSessionId)}`
             )}
             disabled={modalFilteredAttendees.length === 0}>

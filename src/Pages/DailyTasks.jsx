@@ -1411,19 +1411,16 @@ export default function DailyTasks() {
     return person;
   }, [user]);
 
-  const recipientPeople = useMemo(() => {
-    if (isAdmin) return allPeople;
-    if (canViewTeam) return teamPeopleObjects;
-    return allPeople;
-  }, [isAdmin, canViewTeam, allPeople, teamPeopleObjects]);
+  // Task capture should search all people for everyone (no restricted subset).
+  const recipientPeople = useMemo(() => allPeople, [allPeople]);
 
   const assigneePeople = useMemo(() => {
-    const base = isAdmin ? allPeople : canViewTeam ? teamPeopleObjects : [];
+    const base = allPeople;
     const hasSelf = base.some(
       (person) => person.email && person.email === currentUserPerson.email,
     );
     return hasSelf ? base : [currentUserPerson, ...base];
-  }, [isAdmin, canViewTeam, allPeople, teamPeopleObjects, currentUserPerson]);
+  }, [allPeople, currentUserPerson]);
 
   const selectablePeople = useMemo(
     () => (isAdmin ? allPeople : teamPeopleObjects),
@@ -1556,15 +1553,18 @@ export default function DailyTasks() {
     setSubmitting(false);
     setIsModalOpen(true);
 
-    if (allPeople.length === 0) {
-      fetchAllPeople(false).catch(() => {});
-    }
+    // Always refresh/load the full people cache when opening task capture so search includes everyone.
+    fetchAllPeople(false).catch(() => {});
   };
 
   const handleEdit = (task) => {
     if (isTaskCompleted(task)) {
       toast.info("This task is completed and cannot be edited.");
       return;
+    }
+    // Ensure full people list is available for reassignment/search when editing.
+    if (allPeople.length === 0 || isPeopleCachePartial()) {
+      fetchAllPeople(isPeopleCachePartial()).catch(() => {});
     }
 
     const recipientName = (
