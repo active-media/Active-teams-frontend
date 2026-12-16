@@ -111,14 +111,15 @@ const CACHE_DURATION = 5 * 60 * 1000;
 
 function buildSearchableText(person) {
   const leaderText = Array.isArray(person.leaders)
-    ? person.leaders.map((l) => l.name || "").join(" ")
+    ? person.leaders.map((l) => l?.name || l?.fullName || (typeof l === "string" ? l : "")).join(" ")
     : [
-        person.leader1 || person["Leader @1"] || "",
-        person.leader12 || person["Leader @12"] || "",
-        person.leader144 || person["Leader @144"] || "",
+        person.leader1 || person["Leader @1"] || person.leader_at_1 || "",
+        person.leader12 || person["Leader @12"] || person.leader_at_12 || "",
+        person.leader144 || person["Leader @144"] || person.leader_at_144 || "",
       ].join(" ");
 
   return [
+    person.full_name || person.fullName || "",
     person.name || person.Name || "",
     person.surname || person.Surname || "",
     person.email || person.Email || "",
@@ -496,18 +497,24 @@ function ServiceCheckIn() {
   // fixed, keep session captures visible across refetches.
   const sessionCaptured = useRef(new Map());
   const [sessionNew, setSessionNew] = useState(new Map());
-  useEffect(() => { sessionCaptured.current = new Map(); setSessionNew(new Map()); }, [currentSessionId]);
+  useEffect(() => {
+    sessionCaptured.current = new Map();
+    setSessionNew(new Map());
+    setRealTimeData(null);
+    setPresentCount(0);
+    setNewPeopleCount(0);
+  }, [currentSessionId]);
 
   const commitRealTimeData = useCallback((freshData) => {
     if (!freshData) return;
     setRealTimeData((prev) => {
-      if (!prev) return freshData;
+      const basePrev = prev || { present_attendees: [], new_people: [], consolidations: [] };
       // Reconcile consolidations: a freshly created consolidation is shown
       // optimistically before the server write is visible on a refetch. Keep
       // recently-created ids that are missing from the fresh payload so they
       // don't briefly "disappear"; older ids defer to server truth.
       const freshCons = freshData.consolidations || [];
-      const prevCons = prev.consolidations || [];
+      const prevCons = basePrev.consolidations || [];
       const freshIds = new Set(freshCons.map((c) => c.id || c._id));
       const preserved = prevCons.filter((c) => {
         if (freshIds.has(c.id || c._id)) return false;
@@ -543,6 +550,11 @@ function ServiceCheckIn() {
           };
         }
       }
+      // Keep stat counters in sync with the actual committed data.
+      const nextPresentCount = result.present_count ?? (result.present_attendees || []).length ?? 0;
+      const nextNewPeopleCount = result.new_people_count ?? (result.new_people || []).length ?? 0;
+      setPresentCount(nextPresentCount);
+      setNewPeopleCount(nextNewPeopleCount);
       return result;
     });
   }, []);
@@ -582,6 +594,7 @@ function ServiceCheckIn() {
       };
     };
 
+    const seen = new Set();
     return eventsData
       .map((event) => {
         try {
@@ -695,7 +708,13 @@ function ServiceCheckIn() {
           return null;
         }
       })
-      .filter(Boolean);
+      .filter(Boolean)
+      .filter((ev) => {
+        const key = ev.session_id || ev.id || `${ev.event_id || ""}__${ev.rawDate || ev.date || ""}__${ev.eventName || ""}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
   }, []);
 
   const filterValidEvents = useCallback((all) =>
@@ -1004,32 +1023,40 @@ function ServiceCheckIn() {
     return result;
   }, [filteredAttendees, sortModel, search]);
 
-  const consolidationCount = realTimeData?.consolidation_count ?? realTimeData?.consolidations?.length ?? 0;
+  const consolidationCount = realTimeData?.consolidations?.length ?? realTimeData?.consolidation_count ?? 0;
   const attendanceCount =
-    realTimeData?.present_count ??
     realTimeData?.present_attendees?.length ??
+    realTimeData?.present_count ??
     presentCount ??
     0;
   const newPeopleTotal =
-    realTimeData?.new_people_count ??
     realTimeData?.new_people?.length ??
+    realTimeData?.new_people_count ??
     newPeopleCount;
 
   const modalFilteredAttendees = useMemo(() => {
     const full = (realTimeData?.present_attendees || []).map((a) => {
-      const fp = attendeeMap.get(a.id || a._id) || {};
+      const fp = attendeeMap.get(a.id || a._id || a.person_id) || {};
+      const name = fp.name || a.name || "";
+      const surname = fp.surname || a.surname || "";
+      const fullName =
+        fp.full_name ||
+        a.full_name ||
+        [name, surname].filter(Boolean).join(" ").trim();
       return {
         ...a,
         ...fp,
-        name: fp.full_name || a.name || "",
+        full_name: fullName,
+        name,
+        surname,
         email: fp.email || a.email || "",
-        phone: fp.phone || fp.number || a.phone || "",
-        number: fp.number || fp.phone || a.number || "",
-        leader1: fp.leader1 || a.leader1 || "",
-        leader12: fp.leader12 || a.leader12 || "",
-        leader144: fp.leader144 || a.leader144 || "",
-        id: a.id || a._id,
-        _id: a.id || a._id,
+        phone: fp.phone || fp.number || a.phone || a.number || "",
+        number: fp.number || fp.phone || a.number || a.phone || "",
+        leader1: fp.leader1 || a.leader1 || a.leader_at_1 || "",
+        leader12: fp.leader12 || a.leader12 || a.leader_at_12 || "",
+        leader144: fp.leader144 || a.leader144 || a.leader_at_144 || "",
+        id: a.id || a._id || a.person_id,
+        _id: a.id || a._id || a.person_id,
       };
     });
     const sorted = [...full].sort((a, b) =>
@@ -1197,6 +1224,7 @@ function ServiceCheckIn() {
 
   const handleRemoveConsolidation = useCallback(async (consolidation) => {
     if (!currentSessionId) { toast.error("Please select an event first"); return; }
+    const fullName = `${consolidation?.person_name || consolidation?.name || ""} ${consolidation?.person_surname || consolidation?.surname || ""}`.trim();
     try {
       setIsDeleting(true);
       const response = await authFetch(
@@ -1206,16 +1234,16 @@ function ServiceCheckIn() {
       if (response.ok) {
         const result = await response.json();
         if (result.task_deletion?.deleted && result.task_deletion.count > 0) {
-          toast.success(`Consolidation removed and ${result.task_deletion.count} task(s) deleted`);
+          toast.success(`${fullName || "Consolidation"} removed and ${result.task_deletion.count} task(s) deleted`);
           notifyTaskUpdate?.();
           window.dispatchEvent(new CustomEvent("taskUpdated", { detail: { action: "tasksDeleted", count: result.task_deletion.count } }));
         } else {
-          toast.success(result.message || "Consolidation removed successfully");
+          toast.success(`${fullName || "Consolidation"} removed successfully`);
         }
         const freshData = await fetchRealTimeEventData(currentSessionId);
         if (freshData) commitRealTimeData(freshData);
       }
-    } catch { toast.error("Failed to remove. Please try again."); }
+    } catch { toast.error(`Failed to remove${fullName ? ` ${fullName}` : ""}. Please try again.`); }
     finally { setIsDeleting(false); }
   }, [currentSessionId, authFetch, getEventId, fetchRealTimeEventData, notifyTaskUpdate, commitRealTimeData]);
 
@@ -1470,6 +1498,28 @@ function ServiceCheckIn() {
     return { leader: leaderEntries[0].name, level: leaderEntries[0].level, hasLeader: true };
   }, [normalizeLeaderValue]);
 
+  // New-person tasks should be assigned to Leader @12 (not the lowest/highest available leader).
+  const getLeaderAt12 = useCallback((person) => {
+    if (!person) return { leader: "No Leader Assigned", level: 12, hasLeader: false };
+
+    if (Array.isArray(person.leaders) && person.leaders.length > 0) {
+      const l12 = person.leaders.find((leader) => {
+        const level = leader?.level ?? leader?.Level ?? leader?.leader_level ?? leader?.leaderLevel;
+        return Number(level) === 12;
+      });
+      const name = normalizeLeaderValue(l12?.name || l12?.full_name || l12?.leader_name || l12?.leaderName);
+      if (name) return { leader: name, level: 12, hasLeader: true };
+    }
+
+    const keys = ["leader12", "leaderAt12", "leader_at_12", "Leader @12", "Leader at 12"];
+    for (const key of keys) {
+      const value = normalizeLeaderValue(person?.[key]);
+      if (value) return { leader: value, level: 12, hasLeader: true };
+    }
+
+    return { leader: "No Leader Assigned", level: 12, hasLeader: false };
+  }, [normalizeLeaderValue]);
+
   // Helper function to resolve leader email from person object
   const resolveLeaderEmail = useCallback((leaderName, person) => {
     if (!leaderName || !person) return "";
@@ -1639,7 +1689,8 @@ function ServiceCheckIn() {
       fetchRealTimeEventData(currentSessionId).then(fd => { if (fd) commitRealTimeData(fd); });
 
       try {
-        const leaderInfo = getHighestAvailableLeader(newPersonForGrid);
+        // New person tasks must be assigned to Leader @12 (not lowest/highest available leader).
+        const leaderInfo = getLeaderAt12(newPersonForGrid);
         if (leaderInfo.hasLeader) {
           const resolvedLeaderEmail = resolveLeaderEmail(leaderInfo.leader, newPersonForGrid);
           if (resolvedLeaderEmail) {
@@ -2267,12 +2318,12 @@ const mainColumns = useMemo(() => {
         }}
       >
         <Box sx={{ gridColumn: { xs: "span 2", md: "span 1" }, minWidth: 0 }}>
-          <StatsCard title="Present" count={presentCount} icon={<GroupIcon />} color="primary"
+          <StatsCard title="Present" count={attendanceCount} icon={<GroupIcon />} color="primary"
             onClick={() => { if (currentSessionId) { setModalOpen(true); setModalSearch(""); setModalPage(0); } }}
             disabled={!currentSessionId} />
         </Box>
         <Box sx={{ gridColumn: { xs: "span 2", md: "span 1" }, minWidth: 0 }}>
-          <StatsCard title="New People" count={newPeopleCount} icon={<PersonAddAltIcon />} color="success"
+          <StatsCard title="New People" count={newPeopleTotal} icon={<PersonAddAltIcon />} color="success"
             onClick={() => { if (currentSessionId) { setNewPeopleModalOpen(true); setNewPeopleSearch(""); setNewPeoplePage(0); } }}
             disabled={!currentSessionId} />
         </Box>
@@ -2517,7 +2568,7 @@ const mainColumns = useMemo(() => {
                 lineHeight: 1.25,
               }}
             >
-              Attendees Present: {presentCount}
+              Attendees Present: {attendanceCount}
             </Typography>
             <Typography
               sx={{
@@ -2601,7 +2652,23 @@ const mainColumns = useMemo(() => {
           <Button variant="outlined" size="small" startIcon={<DownloadIcon />}
             sx={{ ...sharedOutlinedBtnSx(modalTokens), height: 38, px: 1.5 }}
             onClick={() => exportToExcel(
-              modalFilteredAttendees.map(a => ({ Name: a.name, Surname: a.surname, Email: a.email, Phone: a.phone, "Leader @1": a.leader1, "Leader @12": a.leader12, "Leader @144": a.leader144, CheckIn_Time: a.time || "", Status: "Present" })),
+              modalFilteredAttendees.map((a) => {
+                const full = (a.full_name || [a.name, a.surname].filter(Boolean).join(" ")).trim();
+                const nameParts = full ? full.split(/\s+/) : [];
+                const firstName = a.name || nameParts[0] || "";
+                const surname = a.surname || nameParts.slice(1).join(" ") || "";
+                return {
+                  Name: firstName,
+                  Surname: surname,
+                  Email: a.email || "",
+                  Phone: a.phone || a.number || "",
+                  "Leader @1": a.leader1 || a.leader_at_1 || "",
+                  "Leader @12": a.leader12 || a.leader_at_12 || "",
+                  "Leader @144": a.leader144 || a.leader_at_144 || "",
+                  CheckIn_Time: a.time || a.checkin_time || a.check_in_time || a.created_at || "",
+                  Status: "Present",
+                };
+              }),
               `Present_Attendees_${cleanEventId(currentSessionId)}`
             )}
             disabled={modalFilteredAttendees.length === 0}>
@@ -2641,7 +2708,7 @@ const mainColumns = useMemo(() => {
                 lineHeight: 1.25,
               }}
             >
-              New people: {newPeopleCount}
+              New people: {newPeopleTotal}
             </Typography>
             <Typography
               sx={{

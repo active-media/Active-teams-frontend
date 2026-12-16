@@ -3880,29 +3880,18 @@ const AttendanceModal = ({
       return;
     }
 
-    // 1. Fire POST /consolidations to create the consolidation record
-    try {
-      await createCellConsolidation({
-        person: createdPerson,
-        decisionType: "first_time",
-        eventId,
-        session_id: event?.session_id || ""
-      });
-      toast.success(`Consolidation task created for ${createdPerson.fullName}`);
-    } catch (err) {
-      console.error(
-        "Failed to create consolidation record for new person:",
-        err,
-      );
-      toast.warning(
-        `${createdPerson.fullName} was added but the consolidation record could not be created`,
-      );
-    }
+    // Do not auto-create a consolidation record when adding a person.
+    // Consolidations are captured manually; consolidation tasks are created
+    // automatically by the backend when a consolidation is captured.
 
-    // 2. Also fire the due-date follow-up task (same as ServiceCheckIn new person logic)
-    // Uses the highest available leader and resolves their email for task assignment
+    // Create follow-up task for new person. New person tasks must go to Leader @12.
     try {
-      const leaderInfo = getHighestAvailableLeader(createdPerson);
+      const leaderInfo = (() => {
+        const l12 = getLeaderAt12ForPerson(createdPerson);
+        if (l12) return { leader: l12, hasLeader: true };
+        const fallback = resolveAssignedTo(createdPerson);
+        return fallback ? { leader: fallback, hasLeader: true } : { leader: "", hasLeader: false };
+      })();
       if (leaderInfo.hasLeader) {
         const resolvedLeaderEmail = resolveLeaderEmail(
           leaderInfo.leader,
@@ -3922,9 +3911,9 @@ const AttendanceModal = ({
         }
       }
     } catch (taskErr) {
-      // Do not block — consolidation record was already created; only the task failed
+      // Do not block person creation/association.
       console.error(
-        "Failed to create cell consolidation due-date task:",
+        "Failed to create new-person follow-up task:",
         taskErr,
       );
     }
