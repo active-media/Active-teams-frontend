@@ -497,18 +497,24 @@ function ServiceCheckIn() {
   // fixed, keep session captures visible across refetches.
   const sessionCaptured = useRef(new Map());
   const [sessionNew, setSessionNew] = useState(new Map());
-  useEffect(() => { sessionCaptured.current = new Map(); setSessionNew(new Map()); }, [currentSessionId]);
+  useEffect(() => {
+    sessionCaptured.current = new Map();
+    setSessionNew(new Map());
+    setRealTimeData(null);
+    setPresentCount(0);
+    setNewPeopleCount(0);
+  }, [currentSessionId]);
 
   const commitRealTimeData = useCallback((freshData) => {
     if (!freshData) return;
     setRealTimeData((prev) => {
-      if (!prev) return freshData;
+      const basePrev = prev || { present_attendees: [], new_people: [], consolidations: [] };
       // Reconcile consolidations: a freshly created consolidation is shown
       // optimistically before the server write is visible on a refetch. Keep
       // recently-created ids that are missing from the fresh payload so they
       // don't briefly "disappear"; older ids defer to server truth.
       const freshCons = freshData.consolidations || [];
-      const prevCons = prev.consolidations || [];
+      const prevCons = basePrev.consolidations || [];
       const freshIds = new Set(freshCons.map((c) => c.id || c._id));
       const preserved = prevCons.filter((c) => {
         if (freshIds.has(c.id || c._id)) return false;
@@ -544,6 +550,11 @@ function ServiceCheckIn() {
           };
         }
       }
+      // Keep stat counters in sync with the actual committed data.
+      const nextPresentCount = result.present_count ?? (result.present_attendees || []).length ?? 0;
+      const nextNewPeopleCount = result.new_people_count ?? (result.new_people || []).length ?? 0;
+      setPresentCount(nextPresentCount);
+      setNewPeopleCount(nextNewPeopleCount);
       return result;
     });
   }, []);
@@ -583,6 +594,7 @@ function ServiceCheckIn() {
       };
     };
 
+    const seen = new Set();
     return eventsData
       .map((event) => {
         try {
@@ -696,7 +708,13 @@ function ServiceCheckIn() {
           return null;
         }
       })
-      .filter(Boolean);
+      .filter(Boolean)
+      .filter((ev) => {
+        const key = ev.session_id || ev.id || `${ev.event_id || ""}__${ev.rawDate || ev.date || ""}__${ev.eventName || ""}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
   }, []);
 
   const filterValidEvents = useCallback((all) =>
@@ -1005,15 +1023,15 @@ function ServiceCheckIn() {
     return result;
   }, [filteredAttendees, sortModel, search]);
 
-  const consolidationCount = realTimeData?.consolidation_count ?? realTimeData?.consolidations?.length ?? 0;
+  const consolidationCount = realTimeData?.consolidations?.length ?? realTimeData?.consolidation_count ?? 0;
   const attendanceCount =
-    realTimeData?.present_count ??
     realTimeData?.present_attendees?.length ??
+    realTimeData?.present_count ??
     presentCount ??
     0;
   const newPeopleTotal =
-    realTimeData?.new_people_count ??
     realTimeData?.new_people?.length ??
+    realTimeData?.new_people_count ??
     newPeopleCount;
 
   const modalFilteredAttendees = useMemo(() => {
@@ -1206,6 +1224,7 @@ function ServiceCheckIn() {
 
   const handleRemoveConsolidation = useCallback(async (consolidation) => {
     if (!currentSessionId) { toast.error("Please select an event first"); return; }
+    const fullName = `${consolidation?.person_name || consolidation?.name || ""} ${consolidation?.person_surname || consolidation?.surname || ""}`.trim();
     try {
       setIsDeleting(true);
       const response = await authFetch(
@@ -1215,16 +1234,16 @@ function ServiceCheckIn() {
       if (response.ok) {
         const result = await response.json();
         if (result.task_deletion?.deleted && result.task_deletion.count > 0) {
-          toast.success(`Consolidation removed and ${result.task_deletion.count} task(s) deleted`);
+          toast.success(`${fullName || "Consolidation"} removed and ${result.task_deletion.count} task(s) deleted`);
           notifyTaskUpdate?.();
           window.dispatchEvent(new CustomEvent("taskUpdated", { detail: { action: "tasksDeleted", count: result.task_deletion.count } }));
         } else {
-          toast.success(result.message || "Consolidation removed successfully");
+          toast.success(`${fullName || "Consolidation"} removed successfully`);
         }
         const freshData = await fetchRealTimeEventData(currentSessionId);
         if (freshData) commitRealTimeData(freshData);
       }
-    } catch { toast.error("Failed to remove. Please try again."); }
+    } catch { toast.error(`Failed to remove${fullName ? ` ${fullName}` : ""}. Please try again.`); }
     finally { setIsDeleting(false); }
   }, [currentSessionId, authFetch, getEventId, fetchRealTimeEventData, notifyTaskUpdate, commitRealTimeData]);
 
@@ -2299,12 +2318,12 @@ const mainColumns = useMemo(() => {
         }}
       >
         <Box sx={{ gridColumn: { xs: "span 2", md: "span 1" }, minWidth: 0 }}>
-          <StatsCard title="Present" count={presentCount} icon={<GroupIcon />} color="primary"
+          <StatsCard title="Present" count={attendanceCount} icon={<GroupIcon />} color="primary"
             onClick={() => { if (currentSessionId) { setModalOpen(true); setModalSearch(""); setModalPage(0); } }}
             disabled={!currentSessionId} />
         </Box>
         <Box sx={{ gridColumn: { xs: "span 2", md: "span 1" }, minWidth: 0 }}>
-          <StatsCard title="New People" count={newPeopleCount} icon={<PersonAddAltIcon />} color="success"
+          <StatsCard title="New People" count={newPeopleTotal} icon={<PersonAddAltIcon />} color="success"
             onClick={() => { if (currentSessionId) { setNewPeopleModalOpen(true); setNewPeopleSearch(""); setNewPeoplePage(0); } }}
             disabled={!currentSessionId} />
         </Box>
@@ -2549,7 +2568,7 @@ const mainColumns = useMemo(() => {
                 lineHeight: 1.25,
               }}
             >
-              Attendees Present: {presentCount}
+              Attendees Present: {attendanceCount}
             </Typography>
             <Typography
               sx={{
@@ -2689,7 +2708,7 @@ const mainColumns = useMemo(() => {
                 lineHeight: 1.25,
               }}
             >
-              New people: {newPeopleCount}
+              New people: {newPeopleTotal}
             </Typography>
             <Typography
               sx={{
