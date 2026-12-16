@@ -590,6 +590,37 @@ const isSmallGatheringEventType = (eventType, eventTypes = []) => {
   return isSmallGatheringCategory(eventTypeCategory);
 };
 
+const isTicketedCategory = (category) =>
+  typeof category === "string" &&
+  category.trim().toLowerCase().replace(/\s+/g, "_") === "ticketed";
+
+// Ticketed event types must always surface their future sessions, even when
+// the selected date range ends before them. Categories such as cells, training
+// and services keep the existing date-window behaviour.
+const isTicketedEventType = (eventType, eventTypes = []) => {
+  const eventTypeCategory = eventTypes.find(
+    (type) => type.name?.toLowerCase() === eventType?.toLowerCase(),
+  )?.event_type_category;
+  return isTicketedCategory(eventTypeCategory);
+};
+
+const isIncompleteEvent = (event) => {
+  const status = String(event?.status ?? event?.Status ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  const didNotMeet =
+    event?.did_not_meet === true ||
+    String(event?.did_not_meet ?? "").toLowerCase() === "true";
+  return (
+    !didNotMeet &&
+    status !== "complete" &&
+    status !== "completed" &&
+    status !== "closed" &&
+    status !== "did_not_meet"
+  );
+};
+
 const generateDynamicColumns = (events, isOverdue, selectedEventTypeFilter, eventTypes) => {
   if (!events || events.length === 0) return [];
 
@@ -1627,13 +1658,19 @@ const fetchEventsFilters = (filters) => {
     customDateRange.start,
     customDateRange.end,
   );
+  const eventType = filters.event_type || selectedEventTypeFilter;
+  // Ticketed types always need their future sessions. Dropping end_date keeps
+  // the backend from truncating the result at the end of the selected window.
+  const isTicketedType = isTicketedEventType(eventType, eventTypes);
   const params = {
     page: filters.page || currentPage,
     limit: filters.limit || rowsPerPage,
     start_date:
       dateRange.start_date || filters.start_date || DEFAULT_API_START_DATE,
   };
-  if (dateRange.end_date) params.end_date = dateRange.end_date;
+  if (dateRange.end_date && !isTicketedType) {
+    params.end_date = dateRange.end_date;
+  }
 
   // Never send status="all". The backend treats any non-empty status as an exact
   // match against the computed instance status, so "all" would match nothing and
@@ -1644,7 +1681,6 @@ const fetchEventsFilters = (filters) => {
   }
 
   if (filters.search) params.search = filters.search;
-  const eventType = filters.event_type || selectedEventTypeFilter;
   if (eventType && eventType !== "all") {
     params.event_type = getEventTypeName(eventType);
   }
@@ -2547,16 +2583,27 @@ const getFilteredEventTypes = (allEventTypes) => {
     );
     if (!bounds) return sourceEvents;
 
+    const isTicketedType = isTicketedEventType(
+      selectedEventTypeFilter,
+      eventTypes,
+    );
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
     return sourceEvents.filter((event) => {
       if (!event?.date) return false;
       const dateText = String(event.date);
       const eventDate = /^\d{4}-\d{2}-\d{2}$/.test(dateText)
         ? new Date(`${dateText}T00:00:00`)
         : new Date(dateText);
+      if (Number.isNaN(eventDate.getTime())) return false;
+      if (eventDate >= bounds.start && eventDate < bounds.endExclusive) {
+        return true;
+      }
+      // Ticketed events always keep their future incomplete sessions, even
+      // when the selected window ends before the session date.
       return (
-        !Number.isNaN(eventDate.getTime()) &&
-        eventDate >= bounds.start &&
-        eventDate < bounds.endExclusive
+        isTicketedType && eventDate >= today && isIncompleteEvent(event)
       );
     });
   }, [
@@ -2565,6 +2612,8 @@ const getFilteredEventTypes = (allEventTypes) => {
     hasActiveSearch,
     selectedDateRange,
     customDateRange,
+    selectedEventTypeFilter,
+    eventTypes,
   ]);
   const paginatedEvents = useMemo(() => {
     if (!hasActiveSearch && selectedDateRange === "all") return events;
@@ -3013,76 +3062,88 @@ const getFilteredEventTypes = (allEventTypes) => {
   const handleDeleteEvent = useCallback(
     async (event) => {
       if (
-        window.confirm(`Are you sure you want to delete "${event.eventName}"?`)
+        window.confirm(`Are you sure you want to delete "${event.eventName || event.event_name || "this event"}"?`)
       ) {
         try {
-          let eventId = event._id;
-          if (eventId && eventId.includes("_")) {
-            const parts = eventId.split("_");
+          let eventId = event?.event_id || event?._id || event?.id;
+          if (eventId && String(eventId).includes("_")) {
+            const parts = String(eventId).split("_");
             if (parts.length > 0 && isValidObjectId(parts[0])) {
               eventId = parts[0];
             }
           }
 
-          const response = await authFetch(`${BACKEND_URL}/events/${event?.event_id}/${event?.eventName}/${event?.eventType}`, {
-            method: "DELETE",
-          });
+          const eventName = event?.eventName || event?.event_name || event?.name || "event";
+          const eventTypeName =
+            event?.eventType ||
+            event?.event_type ||
+            event?.eventTypeName ||
+            selectedEventTypeFilter ||
+            "Cells";
 
-          if (response.ok || response.status === 200) {
-            const refreshParams = {
-              page: currentPage,
-              limit: rowsPerPage,
-              start_date: DEFAULT_API_START_DATE,
-              _t: Date.now(),
-            };
-
-            if (selectedEventTypeFilter && selectedEventTypeFilter !== "all") {
-              refreshParams.event_type = selectedEventTypeFilter;
-            }
-
-            if (selectedStatus && selectedStatus !== "all") {
-              refreshParams.status = selectedStatus;
-            }
-
-            if (searchQuery && searchQuery.trim()) {
-              refreshParams.search = searchQuery.trim();
-            }
-
-            if (isSmallGatheringEventType(selectedEventTypeFilter, eventTypes)) {
-              if (isLeaderAt12) {
-                refreshParams.leader_at_12_view = true;
-                refreshParams.include_subordinate_cells = true;
-
-                if (currentUserLeaderAt1) {
-                  refreshParams.leader_at_1_identifier = currentUserLeaderAt1;
-                }
-
-                if (viewFilter === "personal") {
-                  refreshParams.show_personal_cells = true;
-                  refreshParams.personal = true;
-                } else {
-                  refreshParams.show_all_authorized = true;
-                }
-              } else if (isAdmin && viewFilter === "personal") {
-                refreshParams.personal = true;
-              }
-            }
-
-            await fetchEvents(refreshParams, true);
-
-            toast.success("Event deleted successfully!");
+          if (!eventId) {
+            toast.error("Cannot delete event: missing event ID.");
+            return;
           }
+
+          const response = await authFetch(
+            `${BACKEND_URL}/events/${encodeURIComponent(String(eventId))}/${encodeURIComponent(String(eventName))}/${encodeURIComponent(String(eventTypeName))}`,
+            { method: "DELETE" },
+          );
+
+          if (!response.ok) {
+            const err = await response.json().catch(() => ({}));
+            throw new Error(err?.detail || err?.message || `Failed to delete event (${response.status})`);
+          }
+
+          const refreshParams = {
+            page: currentPage,
+            limit: rowsPerPage,
+            start_date: DEFAULT_API_START_DATE,
+            _t: Date.now(),
+          };
+
+          if (selectedEventTypeFilter && selectedEventTypeFilter !== "all") {
+            refreshParams.event_type = selectedEventTypeFilter;
+          }
+
+          if (selectedStatus && selectedStatus !== "all") {
+            refreshParams.status = selectedStatus;
+          }
+
+          if (searchQuery && searchQuery.trim()) {
+            refreshParams.search = searchQuery.trim();
+          }
+
+          if (isSmallGatheringEventType(selectedEventTypeFilter, eventTypes)) {
+            if (isLeaderAt12) {
+              refreshParams.leader_at_12_view = true;
+              refreshParams.include_subordinate_cells = true;
+
+              if (currentUserLeaderAt1) {
+                refreshParams.leader_at_1_identifier = currentUserLeaderAt1;
+              }
+
+              if (viewFilter === "personal") {
+                refreshParams.show_personal_cells = true;
+                refreshParams.personal = true;
+              } else {
+                refreshParams.show_all_authorized = true;
+              }
+            } else if (isAdmin && viewFilter === "personal") {
+              refreshParams.personal = true;
+            }
+          }
+
+          await fetchEvents(refreshParams, true);
+          toast.success("Event deleted successfully!");
         } catch (error) {
           console.error("Error deleting event:", error);
-
-          let errorMessage = "Failed to delete event";
-          if (error.response?.data) {
-            errorMessage =
-              error.response.data.detail || error.response.data.message;
-          } else if (error.message) {
-            errorMessage = error.message;
-          }
-
+          const errorMessage =
+            error?.response?.data?.detail ||
+            error?.response?.data?.message ||
+            error?.message ||
+            "Failed to delete event";
           toast.error(`Error: ${errorMessage}`);
         }
       }

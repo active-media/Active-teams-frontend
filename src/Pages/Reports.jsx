@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Box, Button, Card, Chip, LinearProgress, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -10,11 +10,11 @@ import { exportReport, generateReport, getCatalog, getReport } from "../api/repo
 import { DEFAULT_PERIOD, REPORT_EXPORT_FORMATS } from "../features/reporting/constants";
 import { buildEnvelopeExport } from "../features/reporting/exporting";
 import { buildGenderByPersonId, filterTwelveTasksEnvelope, getRowGender } from "../features/reporting/filters";
-import KpiGrid from "../features/reporting/components/KpiGrid";
 import PeriodPicker from "../features/reporting/components/PeriodPicker";
 import ReportEnvelopeView from "../features/reporting/components/ReportEnvelopeView";
 import { ComingSoonState, ReportErrorState } from "../features/reporting/components/ReportStates";
 import { normalizeRole } from "../utils/roleNormalizer";
+import { filterGlobalServiceEvents, getServiceForDate } from "../utils/staffIntern";
 
 function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -25,6 +25,80 @@ function saveBlob(blob, filename) {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+const normalizeService = (value) => String(value || "").trim().toLowerCase();
+
+function serviceTargetRowKey(row) {
+  if (row?.id != null) return `id:${row.id}`;
+  return [
+    row?.leader_name || "",
+    row?.week_identifier || "",
+    normalizeService(row?.service),
+  ].join("|");
+}
+
+function findTargetRowIndex(rows, row) {
+  const key = serviceTargetRowKey(row);
+  const direct = rows.findIndex((candidate) => serviceTargetRowKey(candidate) === key);
+  if (direct >= 0) return direct;
+  if (normalizeService(row?.service)) return -1;
+  return rows.findIndex((candidate) => (
+    (candidate?.leader_name || "") === (row?.leader_name || "") &&
+    (candidate?.week_identifier || "") === (row?.week_identifier || "")
+  ));
+}
+
+/** Combine the target rows with the actuals returned for each selected global service. */
+function mergeServiceTargetEnvelopes(baseEnvelope, actualEnvelopes = []) {
+  if (!baseEnvelope || !actualEnvelopes.length) return baseEnvelope;
+  const baseTableIndex = (baseEnvelope.tables || []).findIndex((table) => table.key === "targets");
+  if (baseTableIndex < 0) return baseEnvelope;
+
+  const baseTable = baseEnvelope.tables[baseTableIndex];
+  const rows = (baseTable.rows || []).map((row) => ({ ...row }));
+  const actualByRow = new Map();
+
+  for (const actualEnvelope of actualEnvelopes) {
+    const actualTable = (actualEnvelope?.tables || []).find((table) => table.key === "targets");
+    for (const actualRow of actualTable?.rows || []) {
+      if (actualRow?.actual === undefined || actualRow?.actual === null) continue;
+      const rowIndex = findTargetRowIndex(rows, actualRow);
+      if (rowIndex < 0) continue;
+      const value = Number(actualRow.actual);
+      if (!Number.isFinite(value)) continue;
+      actualByRow.set(rowIndex, (actualByRow.get(rowIndex) || 0) + value);
+    }
+  }
+
+  for (const [rowIndex, actual] of actualByRow.entries()) {
+    rows[rowIndex] = { ...rows[rowIndex], actual };
+  }
+
+  const tables = [...baseEnvelope.tables];
+  tables[baseTableIndex] = { ...baseTable, rows };
+  return { ...baseEnvelope, tables };
+}
+
+function getInitialPeriodState(reportType, searchParams) {
+  const period = searchParams.get("period") || "";
+  const startDate = searchParams.get("start_date") || "";
+  const endDate = searchParams.get("end_date") || "";
+  const isCustom = searchParams.get("custom") === "true";
+  if (period || startDate || endDate || isCustom) {
+    return {
+      period: period || DEFAULT_PERIOD,
+      start_date: startDate,
+      end_date: endDate,
+      isCustom,
+    };
+  }
+  return {
+    period: reportType === "service_target" ? "thisWeek" : DEFAULT_PERIOD,
+    start_date: "",
+    end_date: "",
+    isCustom: false,
+  };
 }
 
 export default function Reports() {
@@ -42,17 +116,37 @@ const location = useLocation();
   const [organization, setOrganization] = useState(
     searchParams.get("organization") || searchParams.get("org") || user?.Organization || user?.organization || "",
   );
-  const [periodValue, setPeriodValue] = useState(() => ({
-    period: searchParams.get("period") || DEFAULT_PERIOD,
-    start_date: searchParams.get("start_date") || "",
-    end_date: searchParams.get("end_date") || "",
-    isCustom: searchParams.get("custom") === "true",
-  }));
+  const [periodValue, setPeriodValue] = useState(() => getInitialPeriodState(reportType, searchParams));
   const [gender, setGender] = useState(() => searchParams.get("gender") || "");
+  const isAdminLike = Boolean(user?.is_supreme_admin) || ["admin", "superadmin", "super_admin", "supremeadmin"].includes(normalizeRole(user?.role));
+  const [scopeView, setScopeView] = useState(() => {
+    const q = (searchParams.get("view") || "").toLowerCase();
+    if (q === "all" || q === "personal") return q;
+    return isAdminLike ? "all" : "personal";
+  });
   const [genderByPersonId, setGenderByPersonId] = useState({});
+  const [selectedSessionId, setSelectedSessionId] = useState(
+    () => searchParams.get("session_id") || "",
+  );
+  const [globalServiceEvents, setGlobalServiceEvents] = useState([]);
+  const [globalEventsLoading, setGlobalEventsLoading] = useState(false);
+  const [globalEventsError, setGlobalEventsError] = useState(null);
+  const [globalEventsRange, setGlobalEventsRange] = useState(null);
+  const [serviceTargetEnvelope, setServiceTargetEnvelope] = useState(null);
+  const [serviceTargetActualsLoading, setServiceTargetActualsLoading] = useState(false);
+  const [serviceTargetActualsError, setServiceTargetActualsError] = useState(null);
+  const globalEventsRequest = useRef(0);
+  const serviceTargetActualsRequest = useRef(0);
+  const selectedSessionIdRef = useRef(selectedSessionId);
+  selectedSessionIdRef.current = selectedSessionId;
   const isSuper = Boolean(user?.is_supreme_admin) || normalizeRole(user?.role) === "superadmin";
+  const isServiceTarget = reportType === "service_target";
+  const selectedGlobalEvent = globalServiceEvents.find(
+    (event) => event.session_id === selectedSessionId,
+  );
   // Keep these as primitive values so a gender-only URL update does not create a
-  // new params object and trigger another report fetch.
+  // new params object and trigger another report fetch. Gender filtering for
+  // Twelve Tasks happens locally from the initially fetched envelope.
   const campusParam = searchParams.get("campus") || undefined;
   const organizationParam = searchParams.get("organization") || searchParams.get("org") || undefined;
   const params = useMemo(() => ({
@@ -63,11 +157,14 @@ const location = useLocation();
     organization: organizationParam || organization || undefined,
   }), [periodValue, campusParam, organizationParam, organization]);
 
+  const reportStart = envelope?.meta?.period?.start || "";
+  const reportEnd = envelope?.meta?.period?.end || "";
+
   // Mirror the selection into the URL so drill-down links (and the dashboard's links) keep it.
   useEffect(() => {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      ["period", "start_date", "end_date", "custom", "gender"].forEach((key) => next.delete(key));
+      ["period", "start_date", "end_date", "custom", "gender", "session_id", "actuals_service", "view"].forEach((key) => next.delete(key));
       if (periodValue.isCustom) {
         next.set("custom", "true");
         if (periodValue.start_date) next.set("start_date", periodValue.start_date);
@@ -76,18 +173,20 @@ const location = useLocation();
         next.set("period", periodValue.period);
       }
       if (gender) next.set("gender", gender);
+      if (isServiceTarget && selectedSessionId) next.set("session_id", selectedSessionId);
+      if (isAdminLike && scopeView) next.set("view", scopeView);
       return next;
     }, { replace: true });
-  }, [periodValue, gender, setSearchParams]);
+  }, [periodValue, gender, isServiceTarget, selectedSessionId, isAdminLike, scopeView, setSearchParams]);
 
   useEffect(() => {
     let active = true;
     getCatalog(authFetch)
       .then((result) => { if (active) setCatalog(result); })
       .catch((requestError) => { if (active) setError(requestError); })
-      .finally(() => { if (active) setLoading(false); });
+      .finally(() => { if (active && !reportType) setLoading(false); });
     return () => { active = false; };
-  }, [authFetch]);
+  }, [authFetch, reportType]);
 
   // Twelve Tasks rows are keyed by person_id but do not carry gender. Load the
   // people directory once per report request and filter locally afterwards.
@@ -125,10 +224,11 @@ const location = useLocation();
     () => twelveTaskRows.some((row) => Boolean(getRowGender(row, genderByPersonId))),
     [twelveTaskRows, genderByPersonId],
   );
+  const sourceEnvelope = isServiceTarget && serviceTargetEnvelope ? serviceTargetEnvelope : envelope;
   const displayedEnvelope = useMemo(() => {
-    if (reportType !== "twelve_tasks" || !gender || !canFilterByGender) return envelope;
-    return filterTwelveTasksEnvelope(envelope, gender, genderByPersonId);
-  }, [envelope, reportType, gender, genderByPersonId, canFilterByGender]);
+    if (reportType !== "twelve_tasks" || !gender || !canFilterByGender) return sourceEnvelope;
+    return filterTwelveTasksEnvelope(sourceEnvelope, gender, genderByPersonId);
+  }, [sourceEnvelope, reportType, gender, genderByPersonId, canFilterByGender]);
   const exportUsesGenderFilter = reportType === "twelve_tasks"
     && Boolean(gender)
     && canFilterByGender
@@ -136,22 +236,165 @@ const location = useLocation();
 
   useEffect(() => {
     if (!reportType) return undefined;
-    const selected = catalog.find((item) => item.report_type === reportType);
-    if (selected && !selected.implemented) {
-      setError({ status: 501, code: "not_implemented", reportType, message: `The ${reportType} report is not implemented.` });
-      setLoading(false);
-      return undefined;
-    }
     if (periodValue.isCustom && (!periodValue.start_date || !periodValue.end_date)) return undefined;
     let active = true;
     setLoading(true);
     setError(null);
     getReport(authFetch, reportType, params)
       .then((result) => { if (active) setEnvelope(result); })
-      .catch((requestError) => { if (active) setError(requestError); })
+      .catch((requestError) => {
+        if (active) {
+          setError(requestError);
+          setEnvelope(null);
+        }
+      })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [authFetch, catalog, params, periodValue, reportType]);
+  }, [authFetch, params, periodValue.end_date, periodValue.isCustom, periodValue.start_date, reportType]);
+
+  useEffect(() => {
+    const requestId = globalEventsRequest.current + 1;
+    globalEventsRequest.current = requestId;
+    if (!isServiceTarget || !reportStart || !reportEnd) {
+      setGlobalServiceEvents([]);
+      setGlobalEventsRange(null);
+      setGlobalEventsLoading(false);
+      setGlobalEventsError(null);
+      return undefined;
+    }
+
+    let active = true;
+    setGlobalServiceEvents([]);
+    setGlobalEventsRange(null);
+    setGlobalEventsLoading(true);
+    setGlobalEventsError(null);
+    const query = new URLSearchParams({
+      start_date: reportStart,
+      end_date: reportEnd,
+      is_global: "true",
+      limit: "500",
+    });
+    authFetch(`${API_BASE}/events/eventsdata?${query.toString()}`)
+      .then(async (response) => {
+        if (!response.ok) {
+          let message = "Failed to load global services";
+          try {
+            const data = await response.json();
+            message = data.detail || message;
+          } catch { /* ignore */ }
+          throw new Error(message);
+        }
+        return response.json();
+      })
+      .then((data) => {
+        if (!active || globalEventsRequest.current !== requestId) return;
+        const events = filterGlobalServiceEvents(data.events || [], reportStart, reportEnd);
+        setGlobalServiceEvents(events);
+        setGlobalEventsRange({ start: reportStart, end: reportEnd });
+        if (
+          selectedSessionIdRef.current &&
+          !events.some((event) => event.session_id === selectedSessionIdRef.current)
+        ) {
+          setSelectedSessionId("");
+        }
+      })
+      .catch((requestError) => {
+        if (!active || globalEventsRequest.current !== requestId) return;
+        setGlobalServiceEvents([]);
+        setGlobalEventsRange(null);
+        setGlobalEventsError(requestError.message || "Failed to load global services");
+        setSelectedSessionId("");
+      })
+      .finally(() => {
+        if (active && globalEventsRequest.current === requestId) {
+          setGlobalEventsLoading(false);
+        }
+      });
+
+    return () => { active = false; };
+  }, [authFetch, isServiceTarget, reportStart, reportEnd]);
+
+  useEffect(() => {
+    const requestId = serviceTargetActualsRequest.current + 1;
+    serviceTargetActualsRequest.current = requestId;
+
+    if (!isServiceTarget) {
+      setServiceTargetEnvelope(null);
+      setServiceTargetActualsLoading(false);
+      setServiceTargetActualsError(null);
+      return undefined;
+    }
+
+    const eventsMatchReport = Boolean(
+      globalEventsRange &&
+      reportStart &&
+      reportEnd &&
+      globalEventsRange.start === reportStart &&
+      globalEventsRange.end === reportEnd,
+    );
+    if (!envelope || loading || globalEventsLoading || !eventsMatchReport) {
+      setServiceTargetEnvelope(null);
+      setServiceTargetActualsLoading(false);
+      setServiceTargetActualsError(null);
+      return undefined;
+    }
+
+    const events = selectedGlobalEvent ? [selectedGlobalEvent] : globalServiceEvents;
+    const serviceEvents = events
+      .map((event) => ({
+        event,
+        service: getServiceForDate(event.date || event.session_date),
+      }))
+      .filter(({ event, service }) => Boolean(event?.session_id && service));
+    if (!serviceEvents.length) {
+      setServiceTargetEnvelope(null);
+      setServiceTargetActualsLoading(false);
+      setServiceTargetActualsError(null);
+      return undefined;
+    }
+
+    let active = true;
+    setServiceTargetEnvelope(null);
+    setServiceTargetActualsLoading(true);
+    setServiceTargetActualsError(null);
+    Promise.all(serviceEvents.map(({ event, service }) => (
+      getReport(authFetch, "service_target", {
+        ...params,
+        session_id: event.session_id,
+        actuals_service: service,
+      })
+    )))
+      .then((results) => {
+        if (!active || serviceTargetActualsRequest.current !== requestId) return;
+        setServiceTargetEnvelope(mergeServiceTargetEnvelopes(envelope, results));
+      })
+      .catch((requestError) => {
+        if (!active || serviceTargetActualsRequest.current !== requestId) return;
+        setServiceTargetEnvelope(null);
+        setServiceTargetActualsError(
+          requestError?.message || "Failed to load service actuals",
+        );
+      })
+      .finally(() => {
+        if (active && serviceTargetActualsRequest.current === requestId) {
+          setServiceTargetActualsLoading(false);
+        }
+      });
+
+    return () => { active = false; };
+  }, [
+    authFetch,
+    envelope,
+    globalEventsLoading,
+    globalEventsRange,
+    globalServiceEvents,
+    isServiceTarget,
+    loading,
+    params,
+    reportEnd,
+    reportStart,
+    selectedGlobalEvent,
+  ]);
 
   const runExport = async (format) => {
     setExporting(format);
@@ -208,7 +451,7 @@ const location = useLocation();
                 {!item.implemented && <Chip size="small" label="Coming soon" variant="outlined" />}
               </Stack>
               <Typography color="text.secondary" variant="body2" sx={{ mt: 1, flexGrow: 1 }}>{item.description}</Typography>
-              <Button sx={{ mt: 2, alignSelf: "flex-start" }} disabled={!item.implemented} onClick={() => navigate(`/reports/${item.report_type}?period=${DEFAULT_PERIOD}`)}>
+              <Button sx={{ mt: 2, alignSelf: "flex-start" }} disabled={!item.implemented} onClick={() => navigate(`/reports/${item.report_type}?period=${item.report_type === "service_target" ? "thisWeek" : DEFAULT_PERIOD}`)}>
                 {item.implemented ? "Open report" : "Coming soon"}
               </Button>
             </Card>
@@ -237,17 +480,64 @@ const location = useLocation();
       </Stack>
 
       <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} sx={{ mb: 2 }}>
-        <PeriodPicker value={periodValue} onChange={(next) => setPeriodValue((previous) => ({ ...previous, ...next }))} resolvedLabel={envelope?.meta?.period?.label} />
+        <PeriodPicker
+          value={periodValue}
+          onChange={(next) => {
+            setSelectedSessionId("");
+            setPeriodValue((previous) => ({ ...previous, ...next }));
+          }}
+          resolvedLabel={envelope?.meta?.period?.label}
+        />
+        {isAdminLike && (
+          <TextField
+            select
+            size="small"
+            label="Report view"
+            value={scopeView}
+            onChange={(event) => setScopeView(event.target.value)}
+            sx={{ minWidth: 220 }}
+            helperText={scopeView === "personal" ? "Shows your report + disciples under you" : "Shows whole organisation"}
+          >
+            <MenuItem value="all">All (organisation)</MenuItem>
+            <MenuItem value="personal">My report & disciples</MenuItem>
+          </TextField>
+        )}
+        {isServiceTarget && (
+          <TextField
+            select
+            size="small"
+            label="Global service"
+            value={selectedSessionId}
+            onChange={(event) => setSelectedSessionId(event.target.value)}
+            disabled={globalEventsLoading || globalServiceEvents.length === 0}
+            sx={{ minWidth: 280 }}
+            inputProps={{ "data-testid": "service-target-global-event" }}
+          >
+            <MenuItem value="">
+              {globalEventsLoading ? "Loading services..." : "All global services"}
+            </MenuItem>
+            {globalServiceEvents.map((event) => {
+              const date = event.date || event.session_date;
+              const service = getServiceForDate(date);
+              return (
+                <MenuItem key={event.session_id} value={event.session_id}>
+                  {`${date} - ${service === "friday" ? "Friday Service" : "Sunday Service"} - ${event.eventName || "Global event"}`}
+                </MenuItem>
+              );
+            })}
+          </TextField>
+        )}
         {selectedReport?.report_type === "twelve_tasks" && (
-          <Box sx={{ mt: 1 }}>
+          <Box sx={{  }}>
             <TextField
               select
               label="Gender"
-              value={gender || ""}
+              value={gender || "all"}
               onChange={(e) => setGender(e.target.value)}
+              sx={{ width: 160 }}
               size="small"
             >
-              <MenuItem value="" select>
+              <MenuItem value="all" select>
                 <em>All</em>
               </MenuItem>
               <MenuItem value="Male">Male</MenuItem>
@@ -256,6 +546,21 @@ const location = useLocation();
           </Box>
         )}
       </Stack>
+      {isServiceTarget && globalEventsError && (
+        <Alert severity="error" sx={{ mb: 2 }} data-testid="service-target-events-error">
+          {globalEventsError}
+        </Alert>
+      )}
+      {isServiceTarget && !globalEventsLoading && !globalEventsError && reportStart && globalServiceEvents.length === 0 && (
+        <Alert severity="info" sx={{ mb: 2 }} data-testid="service-target-events-empty">
+          No Friday or Sunday global services were found in this report period.
+        </Alert>
+      )}
+      {isServiceTarget && serviceTargetActualsError && (
+        <Alert severity="error" sx={{ mb: 2 }} data-testid="service-target-actuals-error">
+          {serviceTargetActualsError}
+        </Alert>
+      )}
       {isSuper && selectedReport?.implemented && <TextField
         size="small"
         label="Organization"
@@ -273,7 +578,7 @@ const location = useLocation();
         }}
         sx={{ mb: 2, minWidth: 320 }}
       />}
-      {loading && <LinearProgress sx={{ mb: 1.5 }} />}
+      {(loading || (isServiceTarget && serviceTargetActualsLoading)) && <LinearProgress sx={{ mb: 1.5 }} />}
       {error?.status === 501 && error?.code === "not_implemented" ? <ComingSoonState message={error.message} /> : error && <ReportErrorState error={error} onRetry={() => setError(null)} />}
       {displayedEnvelope && (
         displayedEnvelope.tables?.some((t) => t.key === "twelve_tasks" && t.rows.length === 0) ? (

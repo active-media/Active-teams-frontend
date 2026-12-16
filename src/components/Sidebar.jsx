@@ -39,6 +39,7 @@ import { useState, useEffect, useContext, useRef } from 'react';
 import { AuthContext } from '../contexts/AuthContext';
 import { normalizeRole, SYSTEM_ROLES, ROLE_HIERARCHY } from '../utils/roleNormalizer';
 import { API_BASE } from '../api/config';
+import { isSupremeAdminUser } from '../utils/roleAccess';
 import logo from "../assets/active-teams.png"
 
 const BODY = "'Figtree', system-ui, sans-serif";
@@ -104,13 +105,13 @@ const allMenuItems = [
   { 
     label: 'REPORTING', 
     divider: true, 
-    roles: ['admin'] 
+    roles: ['admin', 'leader', 'leaderat12'] 
   },
   { 
     label: 'Reports', 
     path: '/reports', 
     icon: Description, 
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   { 
@@ -124,14 +125,14 @@ const allMenuItems = [
     label: 'Reporting Dashboard', 
     path: '/reporting/dashboard', 
     icon: BarChart, 
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   {
     label: 'Report History',
     path: '/reporting/history',
     icon: AccessTime,
-    roles: ['admin'],
+    roles: ['admin', 'leader', 'leaderat12'],
     level: 3
   },
   { 
@@ -283,7 +284,7 @@ export default function Sidebar({ mode, setMode, installPromptEvent, onInstallPr
       }
 
       const userRole = normalizeRole(user?.role);
-      const isSupremeAdmin = user?.is_supreme_admin || user?.email === "tkgenia1234@gmail.com";
+      const isSupremeAdmin = isSupremeAdminUser(user);
       const isCustomRole = !SYSTEM_ROLES.includes(normalizeRole(userRole));
 
       if (isSupremeAdmin) {
@@ -382,23 +383,37 @@ export default function Sidebar({ mode, setMode, installPromptEvent, onInstallPr
       }}
     >
       <Box sx={{ padding: 2, display: 'flex', justifyContent: 'center', mt: "15px" }}>
-        <img
-          src={orgLogo}
-          alt={`${user?.Organization || user?.organization || 'Active Church'} Logo`}
-          onLoad={(event) => {
-            const { naturalWidth, naturalHeight } = event.currentTarget;
-            setIsVerticalLogo(naturalHeight > naturalWidth);
+        <Box
+          sx={{
+            width: '100%',
+            minHeight: 100,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 2,
+            px: 1,
+            py: 0.5,
+            bgcolor: isDark && !hasCustomLogo ? 'rgba(255,255,255,0.92)' : 'transparent',
           }}
-          style={{
-            maxWidth: '100%',
-            maxHeight: '100px',
-            width: isVerticalLogo ? '100%' : 'auto',
-            height: isVerticalLogo ? '100px' : 'auto',
-            objectFit: isVerticalLogo ? 'fill' : 'contain',
-            borderRadius: 8,
-            filter: isDark && !hasCustomLogo ? 'invert(1) brightness(2)' : 'none',
-          }}
-        />
+        >
+          <img
+            src={orgLogo}
+            alt={`${user?.Organization || user?.organization || 'Active Church'} Logo`}
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              setIsVerticalLogo(naturalHeight > naturalWidth);
+            }}
+            style={{
+              maxWidth: '100%',
+              maxHeight: '100px',
+              width: isVerticalLogo ? '100%' : 'auto',
+              height: isVerticalLogo ? '100px' : 'auto',
+              objectFit: 'contain',
+              borderRadius: 8,
+              display: 'block',
+            }}
+          />
+        </Box>
       </Box>
 
       <List sx={{ flexGrow: 1 }}>

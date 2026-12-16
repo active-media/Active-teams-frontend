@@ -394,6 +394,7 @@ export default function AddPersonDialog({
   open, onClose, onSave, formData, setFormData,
   isEdit = false, personId = null, editingPersonObject = null,
   currentSessionId = null,
+  zIndex,
 }) {
   const { authFetch, user } = useContext(AuthContext);
   const theme = useTheme();
@@ -624,37 +625,9 @@ export default function AddPersonDialog({
           const created = data.person || data;
           peopleStore.ready = false;
 
-          if (currentSessionId) {
-            try {
-              const generatedPersonId = created?._id || created?.id || created?.person_id || "";
-              const newPersonConsolidation = {
-                person_name: payload.name,
-                person_surname: payload.surname,
-                person_email: payload.email,
-                person_phone: payload.number,
-                person_id: generatedPersonId,
-                decision_type: "first_time",
-                decision_date: new Date().toISOString().split("T")[0],
-                assigned_to: normalizedLeaders.leader1 || payload.leader1 || "",
-                assigned_to_email: "",
-                leaders: [normalizedLeaders.leader1, normalizedLeaders.leader12, normalizedLeaders.leader144].filter(Boolean),
-                event_id: "" ,
-                source: "service_consolidation",
-                session_id: currentSessionId,
-                notes: "New person added during registration",
-                task_type: "New person",
-                event_leader_name: user?.name ? `${user.name} ${user.surname || ""}`.trim() : "",
-                event_leader_email: user?.email || "",
-              };
-              await authFetch(`${BASE_URL}/consolidations`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(newPersonConsolidation),
-              });
-            } catch (consolidationErr) {
-              console.warn("New-person consolidation creation failed:", consolidationErr);
-            }
-          }
+          // Do not auto-create a consolidation record when adding a person.
+          // Consolidations are captured manually; consolidation tasks are created
+          // automatically by the backend when a consolidation is captured.
 
           onSave({
             ...data,
@@ -723,6 +696,7 @@ export default function AddPersonDialog({
     <Dialog
       open={open} onClose={handleClose} maxWidth="md" fullWidth
       disableEscapeKeyDown={isSubmitting}
+      sx={zIndex ? { zIndex } : undefined}
       PaperProps={{
         sx: {
           borderRadius: "18px",
@@ -746,6 +720,9 @@ export default function AddPersonDialog({
             </Box>
           )}
         </Box>
+         <Typography sx={{ mr: "auto", fontSize: "0.8125rem", color: tokens.mute, fontFamily: BODY }}>
+          {isEdit && !hasChanges ? "Change something to enable Update" : "Fill in every field marked *"}
+        </Typography>
       </DialogTitle>
 
       <DialogContent sx={{ p: "8px 20px 16px", overflowY: "auto" }}>
@@ -921,9 +898,7 @@ export default function AddPersonDialog({
       </DialogContent>
 
       <DialogActions sx={{ p: "12px 20px", borderTop: `1px solid ${tokens.line}`, gap: 1 }}>
-        <Typography sx={{ mr: "auto", fontSize: "0.8125rem", color: tokens.mute, fontFamily: BODY }}>
-          {isEdit && !hasChanges ? "Change something to enable Update" : "Fill in every field marked *"}
-        </Typography>
+       
         <Button onClick={handleClose} disabled={isSubmitting} sx={{ ...outlinedBtnSx(tokens), minWidth: 96 }}>
           Cancel
         </Button>

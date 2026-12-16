@@ -31,6 +31,31 @@ import { toast } from 'react-toastify';
 
 const TAB_LABELS = ['Attendees', 'New People', 'Consolidations'];
 
+// Backend rows sometimes contain the literal strings "null"/"undefined"
+// instead of an empty value. Treat those (and blanks) as missing leaders.
+const NULL_LEADER_VALUES = new Set(['null', 'undefined']);
+
+const isMissingLeader = (value) => {
+  if (value == null) return true;
+  const text = String(value).trim();
+  return !text || NULL_LEADER_VALUES.has(text.toLowerCase());
+};
+
+const hasLeaderValue = (value) =>
+  value != null && String(value).trim() !== '';
+
+const displayLeader = (value, fallback = '-') =>
+  isMissingLeader(value) ? fallback : String(value).trim();
+
+// Prefer the first key that actually holds a leader. Table rows use the
+// `leader_at_*` naming while search/mobile/export use `leader*`.
+const getLeader = (item, keys, fallback = '-') => {
+  for (const key of keys) {
+    if (!isMissingLeader(item?.[key])) return String(item[key]).trim();
+  }
+  return fallback;
+};
+
 const buildDisplayName = (item = {}) => {
   const first = item.name || item.person_name || '';
   const last = item.surname || item.person_surname || '';
@@ -42,11 +67,12 @@ const buildSearchText = (item = {}) => {
   const fields = [
     item.name || item.person_name || '',
     item.surname || item.person_surname || '',
+    item.full_name || item.fullName || '',
     item.email || item.person_email || '',
     item.phone || item.person_phone || '',
-    item.leader1 || '',
-    item.leader12 || '',
-    item.leader144 || '',
+    item.leader1 || item.leader_at_1 || '',
+    item.leader12 || item.leader_at_12 || '',
+    item.leader144 || item.leader_at_144 || '',
     item.assigned_to || '',
     item.decision_type || item.consolidation_type || '',
     item.status || '',
@@ -164,45 +190,59 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
           ? ['Name', 'Surname', 'Email', 'Phone', 'Decision Type', 'Assigned To', 'Status', 'Leader @1', 'Leader @12', 'Leader @144']
           : ['Name', 'Surname', 'Email', 'Phone', 'Leader @1', 'Leader @12', 'Leader @144'];
 
+    const splitName = (item = {}) => {
+      const first = String(item.name || item.person_name || item.Name || item.first_name || item.firstName || '').trim();
+      const last = String(item.surname || item.person_surname || item.Surname || item.last_name || item.lastName || '').trim();
+      const full = String(item.full_name || item.fullName || item.person_full_name || '').trim();
+      if (first || last) return { first, last, full: full || [first, last].filter(Boolean).join(' ') };
+      if (full) {
+        const parts = full.split(/\s+/).filter(Boolean);
+        return { first: parts[0] || '', last: parts.slice(1).join(' '), full };
+      }
+      return { first: '', last: '', full: '' };
+    };
+
     const rows = filteredData.map((item) => {
+      const name = splitName(item);
+      const email = item.email || item.person_email || item.Email || '';
+      const phone = item.phone || item.person_phone || item.number || item.Number || '';
+
       if (activeTab === 1) {
         return [
-          // item.name || '',
-          // item.surname || '',
-          item.full_name || '',
-          item.email || '',
-          item.phone || '',
-          item.gender || '',
+          name.full || [name.first, name.last].filter(Boolean).join(' '),
+          email,
+          phone,
+          item.gender || item.Gender || '',
           item.invitedBy || item.invited_by || '',
-          item.leader1 || '',
-          item.leader12 || '',
-          item.leader144 || '',
+          getLeader(item, ['leader1', 'leader_at_1', 'leader_1', 'Leader @1'], ''),
+          getLeader(item, ['leader12', 'leader_at_12', 'leader_12', 'Leader @12'], ''),
+          getLeader(item, ['leader144', 'leader_at_144', 'leader_144', 'Leader @144'], ''),
         ];
       }
 
       if (activeTab === 2) {
         return [
-          item.person_name || item.name || '',
-          item.person_surname || item.surname || '',
-          item.person_email || item.email || '',
-          item.person_phone || item.phone || '',
-          item.decision_type || item.consolidation_type || '',
+          name.first || item.person_name || item.name || '',
+          name.last || item.person_surname || item.surname || '',
+          email,
+          phone,
+          item.decision_type || item.consolidation_type || item.decision_display_name || '',
           item.assigned_to || item.assignedTo || '',
           item.status || '',
-          item.leader1 || '',
-          item.leader12 || '',
-          item.leader144 || '',
+          getLeader(item, ['leader1', 'leader_at_1', 'leader_1', 'Leader @1'], ''),
+          getLeader(item, ['leader12', 'leader_at_12', 'leader_12', 'Leader @12'], ''),
+          getLeader(item, ['leader144', 'leader_at_144', 'leader_144', 'Leader @144'], ''),
         ];
       }
 
       return [
-        item.name || '',
-        item.surname || '',
-        item.email || '',
-        item.phone || '',
-        item.leader1 || '',
-        item.leader12 || '',
-        item.leader144 || '',
+        name.first,
+        name.last,
+        email,
+        phone,
+        getLeader(item, ['leader1', 'leader_at_1', 'leader_1', 'Leader @1'], ''),
+        getLeader(item, ['leader12', 'leader_at_12', 'leader_12', 'Leader @12'], ''),
+        getLeader(item, ['leader144', 'leader_at_144', 'leader_144', 'Leader @144'], ''),
       ];
     });
 
@@ -261,16 +301,21 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
             <Typography variant="body2" color="text.secondary">📞 {item.phone || item.person_phone || '—'}</Typography>
           )}
 
-          {(item.leader1 || item.leader12 || item.leader144) && (
+          {(() => {
+            const l1 = getLeader(item, ['leader1', 'leader_at_1', 'leader_1'], '');
+            const l12 = getLeader(item, ['leader12', 'leader_at_12', 'leader_12'], '');
+            const l144 = getLeader(item, ['leader144', 'leader_at_144', 'leader_144'], '');
+            return (hasLeaderValue(l1) || hasLeaderValue(l12) || hasLeaderValue(l144)) ? (
             <>
               <Divider sx={{ my: 0.5 }} />
               <Stack direction="row" spacing={0.5} flexWrap="wrap" gap={0.5}>
-                {item.leader1 && <Chip label={`@1: ${item.leader1}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
-                {item.leader12 && <Chip label={`@12: ${item.leader12}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
-                {item.leader144 && <Chip label={`@144: ${item.leader144}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(l1) && <Chip label={`@1: ${displayLeader(l1)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(l12) && <Chip label={`@12: ${displayLeader(l12)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
+                {hasLeaderValue(l144) && <Chip label={`@144: ${displayLeader(l144)}`} size="small" sx={{ fontSize: '0.6rem', height: 18 }} />}
               </Stack>
             </>
-          )}
+            ) : null;
+          })()}
 
           {activeTab === 2 && (
             <>
@@ -295,9 +340,9 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
       </TableCell>
       <TableCell>{item.email || item.person_email || '—'}</TableCell>
       <TableCell>{item.phone || item.person_phone || '—'}</TableCell>
-      <TableCell>{item.leader_at_1 || '—'}</TableCell>
-      <TableCell>{item.leader_at_12 || '—'}</TableCell>
-      <TableCell>{item.leader_at_144 || '—'}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_1', 'leader1', 'leader_1'])}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_12', 'leader12', 'leader_12'])}</TableCell>
+      <TableCell>{getLeader(item, ['leader_at_144', 'leader144', 'leader_144'])}</TableCell>
       {activeTab === 2 && (
         <>
           <TableCell>{item.decision_type || item.consolidation_type || '—'}</TableCell>
@@ -345,8 +390,23 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
           {TAB_LABELS[activeTab]} · {filteredData.length} shown
         </Typography>
         </Box>
+        {
+
+        isSmDown?(
+<Card variant="outlined" sx={{ boxShadow: 0, minWidth: 90,height: 60, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
+              <CardContent sx={{ p: 1.4, '&:last-child': { pb:0.4 } }}>
+                <Typography variant="h5" sx={{ fontWeight: 700, color: 'primary.main', lineHeight: 0.3 }}>
+                  {headcount ?? '—'}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {headcount == null ? 'Headcount · not recorded' : 'Headcount'}
+                </Typography>
+              </CardContent>
+            </Card>
+        ): (
+
            <Box sx={{ mb: 2, display: 'flex' }}>
-            <Card variant="outlined" sx={{ boxShadow: 0, minWidth: 160 }}>
+            <Card variant="outlined" sx={{ boxShadow: 0, minWidth: 160,height: 60, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
               <CardContent sx={{ p: 1.4, '&:last-child': { pb:0.4 } }}>
                 <Typography variant="h5" sx={{ fontWeight: 700, color: 'primary.main', lineHeight: 0.3 }}>
                   {headcount ?? '—'}
@@ -357,6 +417,8 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
               </CardContent>
             </Card>
           </Box>
+        )
+        }
       </DialogTitle>
 
       <DialogContent dividers sx={{ maxHeight: isSmDown ? 420 : 540, overflowY: 'auto', p: isSmDown ? 1 : 2 }}>

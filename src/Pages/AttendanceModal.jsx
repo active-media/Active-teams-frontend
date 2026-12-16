@@ -42,11 +42,44 @@ import SaveIcon from "@mui/icons-material/Save";
 import { useTheme } from "@mui/material/styles";
 import { AuthContext } from "../contexts/AuthContext";
 import { useOrgConfig } from "../contexts/OrgConfigContext";
+import AddPersonDialog from "../components/AddPersonDialog";
 
 const GEOAPIFY_API_KEY = import.meta.env.VITE_GEOAPIFY_API_KEY;
 const GEOAPIFY_COUNTRY_CODE = (
   import.meta.env.VITE_GEOAPIFY_COUNTRY_CODE || "za"
 ).toLowerCase();
+
+// Backend records sometimes carry the literal strings "null"/"undefined"
+// instead of an empty leader value. Treat those (and blanks) as missing.
+const NULL_LEADER_VALUES = new Set(["null", "undefined"]);
+
+const isMissingLeader = (value) => {
+  if (value == null) return true;
+  const text = String(value).trim();
+  return !text || NULL_LEADER_VALUES.has(text.toLowerCase());
+};
+
+const displayLeader = (value, fallback = "-") =>
+  isMissingLeader(value) ? fallback : String(value).trim();
+
+const EMPTY_ADD_PERSON_FORM = {
+  name: "",
+  surname: "",
+  dob: "",
+  address: "",
+  email: "",
+  number: "",
+  gender: "",
+  invitedBy: "",
+  invitedById: "",
+  leader1: "",
+  leader1Id: "",
+  leader12: "",
+  leader12Id: "",
+  leader144: "",
+  leader144Id: "",
+  stage: "Win",
+};
 
 const AddPersonToEvents = ({ isOpen, onClose, onPersonAdded }) => {
   const theme = useTheme();
@@ -703,9 +736,9 @@ const AddPersonToEvents = ({ isOpen, onClose, onPersonAdded }) => {
                           }}
                         >
                           {person.email || person.phone || "No contact info"}
-                          {person.leader1 && (
+                          {!isMissingLeader(person.leader1) && (
                             <div style={{ marginTop: "2px", fontSize: "11px" }}>
-                              L@1: {person.leader1}
+                              L@1: {displayLeader(person.leader1)}
                             </div>
                           )}
                         </div>
@@ -1487,6 +1520,10 @@ const AttendanceModal = ({
     : false;
   const [associateSearch, setAssociateSearch] = useState("");
   const [showAddPersonModal, setShowAddPersonModal] = useState(false);
+  const [showAddPersonDialog, setShowAddPersonDialog] = useState(false);
+  const [addPersonDialogForm, setAddPersonDialogForm] = useState(
+    EMPTY_ADD_PERSON_FORM,
+  );
   const [manualHeadcount, setManualHeadcount] = useState("");
   const [didNotMeet, setDidNotMeet] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -1581,8 +1618,8 @@ const AttendanceModal = ({
   // ─── NEW: Helper to resolve which leader gets the consolidation task ───
   // Uses leader144 if available, falls back to leader12
   const resolveAssignedTo = (person) => {
-    const leader144 = person.leader144?.trim() || "";
-    const leader12 = person.leader12?.trim() || "";
+    const leader144 = displayLeader(person.leader144, "");
+    const leader12 = displayLeader(person.leader12, "");
     if (leader144 && leader144 !== leader12) {
       return leader144;
     }
@@ -1642,12 +1679,12 @@ const AttendanceModal = ({
 
     // Also consider flat leader fields if the structured array is empty
     if (leaders.length === 0) {
-      if (person.leader144 && person.leader144.trim())
-        leaders.push({ level: 144, name: person.leader144.trim() });
-      if (person.leader12 && person.leader12.trim())
-        leaders.push({ level: 12, name: person.leader12.trim() });
-      if (person.leader1 && person.leader1.trim())
-        leaders.push({ level: 1, name: person.leader1.trim() });
+      if (!isMissingLeader(person.leader144))
+        leaders.push({ level: 144, name: displayLeader(person.leader144) });
+      if (!isMissingLeader(person.leader12))
+        leaders.push({ level: 12, name: displayLeader(person.leader12) });
+      if (!isMissingLeader(person.leader1))
+        leaders.push({ level: 1, name: displayLeader(person.leader1) });
     }
 
     if (leaders.length === 0) {
@@ -1780,7 +1817,7 @@ const AttendanceModal = ({
       event_id: eventId || "",
       source: "cell_consolidation",
       leaders: [person.leader12, person.leader144].filter(
-        (l) => l && l.trim() !== "",
+        (l) => !isMissingLeader(l),
       ),
       notes: "",
       person_id: person.person_id || person.id,
@@ -1855,8 +1892,8 @@ const AttendanceModal = ({
       email: person.email || "",
       phone: person.phone || "",
       number: person.phone || "",
-      leader12: person.leader12 || "",
-      leader144: person.leader144 || "",
+      leader12: displayLeader(person.leader12, ""),
+      leader144: displayLeader(person.leader144, ""),
     };
 
     if (isCheckedIn) {
@@ -3485,8 +3522,8 @@ const AttendanceModal = ({
             "Event Date": event?.date || "N/A",
             Name: person.fullName || "N/A",
             Email: person.email || "N/A",
-            "Leader @12": person.leader12 || "N/A",
-            "Leader @144": person.leader144 || "N/A",
+            "Leader @12": displayLeader(person.leader12, "N/A"),
+            "Leader @144": displayLeader(person.leader144, "N/A"),
             Phone: person.phone || "N/A",
             Decision: decisionTypes[id] || "N/A",
             Status: didNotMeet
@@ -3757,6 +3794,41 @@ const AttendanceModal = ({
     setShowDidNotMeetConfirm(false);
   };
 
+  // ─── handleAddPersonDialogSave — refresh people and associate the created person ───
+  const handleAddPersonDialogSave = async (responseData) => {
+    const created = responseData?.person || responseData || {};
+    const createdPerson = {
+      fullName:
+        `${created.Name || created.name || addPersonDialogForm.name || ""} ${created.Surname || created.surname || addPersonDialogForm.surname || ""}`.trim(),
+      email: created.Email || created.email || addPersonDialogForm.email || "",
+      phone:
+        created.Number || created.number || addPersonDialogForm.number || "",
+      leader1: created["Leader @1"] || created.leader1 || "",
+      leader12: created["Leader @12"] || created.leader12 || "",
+      leader144: created["Leader @144"] || created.leader144 || "",
+      leaders: created.leaders || [],
+      Name: created.Name || created.name || addPersonDialogForm.name || "",
+      Surname:
+        created.Surname || created.surname || addPersonDialogForm.surname || "",
+      Email: created.Email || created.email || addPersonDialogForm.email || "",
+      Number:
+        created.Number || created.number || addPersonDialogForm.number || "",
+    };
+
+    refreshGlobalPeopleCache();
+    clearGlobalPeopleCache();
+    fetchPeople(associateSearch);
+    setAddPersonDialogForm(EMPTY_ADD_PERSON_FORM);
+
+    if (createdPerson.fullName || createdPerson.email) {
+      try {
+        await handleAssociatePerson(createdPerson);
+      } catch (err) {
+        console.error("Failed to associate newly added person:", err);
+      }
+    }
+  };
+
   // ─── handlePersonAdded — associates the new person and creates follow-up tasks ───
   const handlePersonAdded = async (newPerson) => {
     console.log("New person created:", newPerson);
@@ -3808,29 +3880,18 @@ const AttendanceModal = ({
       return;
     }
 
-    // 1. Fire POST /consolidations to create the consolidation record
-    try {
-      await createCellConsolidation({
-        person: createdPerson,
-        decisionType: "first_time",
-        eventId,
-        session_id: event?.session_id || ""
-      });
-      toast.success(`Consolidation task created for ${createdPerson.fullName}`);
-    } catch (err) {
-      console.error(
-        "Failed to create consolidation record for new person:",
-        err,
-      );
-      toast.warning(
-        `${createdPerson.fullName} was added but the consolidation record could not be created`,
-      );
-    }
+    // Do not auto-create a consolidation record when adding a person.
+    // Consolidations are captured manually; consolidation tasks are created
+    // automatically by the backend when a consolidation is captured.
 
-    // 2. Also fire the due-date follow-up task (same as ServiceCheckIn new person logic)
-    // Uses the highest available leader and resolves their email for task assignment
+    // Create follow-up task for new person. New person tasks must go to Leader @12.
     try {
-      const leaderInfo = getHighestAvailableLeader(createdPerson);
+      const leaderInfo = (() => {
+        const l12 = getLeaderAt12ForPerson(createdPerson);
+        if (l12) return { leader: l12, hasLeader: true };
+        const fallback = resolveAssignedTo(createdPerson);
+        return fallback ? { leader: fallback, hasLeader: true } : { leader: "", hasLeader: false };
+      })();
       if (leaderInfo.hasLeader) {
         const resolvedLeaderEmail = resolveLeaderEmail(
           leaderInfo.leader,
@@ -3850,9 +3911,9 @@ const AttendanceModal = ({
         }
       }
     } catch (taskErr) {
-      // Do not block — consolidation record was already created; only the task failed
+      // Do not block person creation/association.
       console.error(
-        "Failed to create cell consolidation due-date task:",
+        "Failed to create new-person follow-up task:",
         taskErr,
       );
     }
@@ -4087,6 +4148,18 @@ const AttendanceModal = ({
       fontSize: 14,
       fontWeight: 500,
       whiteSpace: "nowrap",
+    },
+    addPersonIconBtn: {
+      background: "none",
+      border: `1px solid ${theme.palette.divider}`,
+      borderRadius: 10,
+      padding: 8,
+      cursor: "pointer",
+      color: theme.palette.primary.main,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      transition: "all 0.2s",
     },
     tabsContainer: {
       borderBottom: `1px solid ${theme.palette.divider}`,
@@ -4614,15 +4687,26 @@ const AttendanceModal = ({
       <div style={styles.overlay}>
         <div style={styles.modal}>
           <div style={styles.header}>
-            <h2 style={styles.title}>
-              Attendance
-              {isTicketedEvent && (
-                <span style={styles.ticketBadge}>Ticketed Event</span>
-              )}
-            </h2>
-            <p style={styles.subtitle}>
-              {event?.eventName || "Event"} {event?.date ? `· ${event.date}` : ""}
-            </p>
+            <div>
+              <h2 style={styles.title}>
+                Attendance
+                {isTicketedEvent && (
+                  <span style={styles.ticketBadge}>Ticketed Event</span>
+                )}
+              </h2>
+              <p style={styles.subtitle}>
+                {event?.eventName || "Event"} {event?.date ? `· ${event.date}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              style={styles.addPersonIconBtn}
+              onClick={() => setShowAddPersonDialog(true)}
+              aria-label="Add person"
+              title="Add person"
+            >
+              <UserPlus size={18} />
+            </button>
             {/* <button
               style={styles.addPersonBtn}
               onClick={() => setShowAddPersonModal(true)}
@@ -4888,10 +4972,10 @@ const AttendanceModal = ({
                               {isActiveTeams ? (
                                 <>
                                   <td style={styles.td}>
-                                    {person.leader12 || ""}
+                                    {displayLeader(person.leader12)}
                                   </td>
                                   <td style={styles.td}>
-                                    {person.leader144 || ""}
+                                    {displayLeader(person.leader144)}
                                   </td>
                                 </>
                               ) : (
@@ -5426,7 +5510,7 @@ const AttendanceModal = ({
                                       }}
                                     >
                                       {leaderFieldLabel("leader12")}:{" "}
-                                      {person.leader12 || "—"}
+                                      {displayLeader(person.leader12)}
                                     </div>
                                     <div
                                       style={{
@@ -5435,7 +5519,7 @@ const AttendanceModal = ({
                                       }}
                                     >
                                       {leaderFieldLabel("leader144")}:{" "}
-                                      {person.leader144 || "—"}
+                                      {displayLeader(person.leader144)}
                                     </div>
                                   </>
                                 ) : (
@@ -5599,10 +5683,10 @@ const AttendanceModal = ({
                                 {isActiveTeams ? (
                                   <>
                                     <td style={styles.td}>
-                                      {person.leader12 || "—"}
+                                      {displayLeader(person.leader12)}
                                     </td>
                                     <td style={styles.td}>
-                                      {person.leader144 || "—"}
+                                      {displayLeader(person.leader144)}
                                     </td>
                                   </>
                                 ) : (
@@ -5953,6 +6037,17 @@ const AttendanceModal = ({
         onClose={() => setShowAddPersonModal(false)}
         onPersonAdded={handlePersonAdded}
         event={event}
+      />
+      <AddPersonDialog
+        open={showAddPersonDialog}
+        zIndex={10001}
+        onClose={() => {
+          setShowAddPersonDialog(false);
+          setAddPersonDialogForm(EMPTY_ADD_PERSON_FORM);
+        }}
+        onSave={handleAddPersonDialogSave}
+        formData={addPersonDialogForm}
+        setFormData={setAddPersonDialogForm}
       />
       <style>
         {`
