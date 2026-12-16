@@ -393,7 +393,6 @@ export default function Sidebar({ mode, setMode, installPromptEvent, onInstallPr
             borderRadius: 2,
             px: 1,
             py: 0.5,
-            bgcolor: isDark && !hasCustomLogo ? 'rgba(255,255,255,0.92)' : 'transparent',
           }}
         >
           <img
@@ -409,6 +408,8 @@ export default function Sidebar({ mode, setMode, installPromptEvent, onInstallPr
               width: isVerticalLogo ? '100%' : 'auto',
               height: isVerticalLogo ? '100px' : 'auto',
               objectFit: 'contain',
+              filter: isDark && !hasCustomLogo ? 'invert(1)' : 'none',
+              transition: 'filter 0.3s ease-in-out',
               borderRadius: 8,
               display: 'block',
             }}

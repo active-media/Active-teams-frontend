@@ -982,11 +982,6 @@ const StatsDashboard = () => {
     });
   }, [cells, cellFilter, selectedCellPerson, isOverdue]);
 
-  const overdueCellCount = useMemo(
-    () => cells.filter((cell) => isOverdue(cell)).length,
-    [cells, isOverdue],
-  );
-
   const cellFilterCounts = useMemo(() => {
     return computeCellFilterCounts(cells, {
       selectedCellPerson,
@@ -1983,7 +1978,7 @@ const StatsDashboard = () => {
             title="Overdue Cells"
             color="warning"
             subtitle={getPeriodDisplayText(period)}
-            value={overdueCellCount}
+            value={cellFilterCounts.overdue}
             icon={<Warning />}
           />
         </Grid>
@@ -1992,7 +1987,7 @@ const StatsDashboard = () => {
             title="Tasks Due"
             subtitle={getPeriodDisplayText(period)}
             color="secondary"
-            value={stats.overview?.tasks_due_in_period || 0}
+            value={stats.allTasks.length}
             icon={<Task />}
           />
         </Grid>
