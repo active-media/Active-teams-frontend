@@ -8,7 +8,7 @@ const fixtureSchedules = [];
 
 export function buildQueryString(params = {}) {
   const query = new URLSearchParams();
-  const hasCustomRange = Boolean(params.start_date || params.end_date);
+  const hasCustomRange = Boolean(params.start_date && params.end_date);
 
   if (hasCustomRange) {
     query.set("start_date", params.start_date);

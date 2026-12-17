@@ -329,6 +329,9 @@ export default function ReportingDashboard() {
     isCustom: searchParams.get("custom") === "true",
   };
   const campus = searchParams.get("campus") || ALL_CAMPUSES;
+  const hasIncompleteCustomRange =
+    periodParams.isCustom &&
+    (!periodParams.start_date || !periodParams.end_date);
   const requestParams = {
     ...(periodParams.start_date && periodParams.end_date
       ? { start_date: periodParams.start_date, end_date: periodParams.end_date }
@@ -339,6 +342,12 @@ export default function ReportingDashboard() {
   const requestKey = JSON.stringify(requestParams);
 
   useEffect(() => {
+    if (hasIncompleteCustomRange) {
+      setLoading(false);
+      setDashboard(null);
+      setError({ message: "Choose both a start date and an end date to load the dashboard." });
+      return undefined;
+    }
     let current = true;
     setLoading(true);
     setError(null);
@@ -347,7 +356,7 @@ export default function ReportingDashboard() {
       .catch((requestError) => { if (current) setError(requestError); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [authFetch, requestKey, reloadToken]);
+  }, [authFetch, requestKey, reloadToken, hasIncompleteCustomRange]);
 
   const retry = useCallback(() => setReloadToken((n) => n + 1), []);
 

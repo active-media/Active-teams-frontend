@@ -7,6 +7,14 @@ const EventDetails = () => {
   const navigate = useNavigate();
   const { event } = location.state || {};
 
+  const displayName = (person = {}) =>
+    person.fullName ||
+    person.full_name ||
+    [person.name, person.surname].filter(Boolean).join(" ") ||
+    [person.Name, person.Surname].filter(Boolean).join(" ") ||
+    person.email ||
+    "Unknown Person";
+
   if (!event) {
     return (
       <div className={styles.container}>
@@ -17,9 +25,9 @@ const EventDetails = () => {
   }
 
   // Get the latest event instance (in case there are multiple histories)
-  const latest = [...event.history].sort(
+  const latest = [...(Array.isArray(event.history) ? event.history : [])].sort(
     (a, b) => new Date(b.timestamp) - new Date(a.timestamp)
-  )[0];
+  )[0] || event;
 
   return (
     <div className={styles.container}>
@@ -29,7 +37,7 @@ const EventDetails = () => {
         <p><strong>Event Name:</strong> {event.service_name}</p>
         <p><strong>Event Type:</strong> {event.eventType}</p>
         {/* <p><strong>Leader:</strong> {event.leader}</p> */}
-        <p><strong>Date:</strong> {new Date(latest.timestamp).toLocaleDateString("en-GB")}</p>
+        <p><strong>Date:</strong> {latest.timestamp ? new Date(latest.timestamp).toLocaleDateString("en-GB") : "N/A"}</p>
         <p><strong>Status:</strong> {latest.status === "attended" ? "Attended" : "Did Not Meet"}</p>
       </div>
 
@@ -38,7 +46,7 @@ const EventDetails = () => {
         <ul className={styles.attendeeList}>
           {latest.attendees.map((person, index) => (
             <li key={index} className={styles.attendeeItem}>
-              {person.fullName || `${person.name} ${person.surname}`}
+              {displayName(person)}
             </li>
           ))}
         </ul>

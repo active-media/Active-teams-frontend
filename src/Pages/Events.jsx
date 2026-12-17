@@ -48,6 +48,7 @@ import "react-toastify/dist/ReactToastify.css";
 import { AuthContext } from "../contexts/AuthContext";
 import {supabase} from '../services/supabase-client'
 import { normalizeEventAttendance, resolveHeadcount } from "../utils/attendanceLogic";
+import { fetchEventWithAttendees } from "../utils/eventDownload";
 
 const formatRecurringDays = (recurringDays) => {
   if (!recurringDays || recurringDays.length === 0) {
@@ -928,23 +929,8 @@ ${xmlCols}
     }, 100);
   };
 
-  const fetchEventFull = async (event) => {
-
-    try {
-      let eventId = event.event_id || event.id;
-      if (!eventId) return event;
-      if (eventId.includes("_")) eventId = eventId.split("_")[0];
-      const res = await authFetch(`${BACKEND_URL}/events/${eventId}`);
-      if (res && res.ok) {
-        const data = await res.json();
-        return data || event;
-      }
-      return event;
-    } catch (err) {
-      console.error("Failed to fetch full event:", err);
-      return event;
-    }
-  };
+  const fetchEventFull = async (event) =>
+    fetchEventWithAttendees(authFetch, BACKEND_URL, event);
 
   const downloadEventAttendance = async (event, { everyone = false } = {}) => {
   const TOAST_ID = `download-event-${event?._id || event?.id || Date.now()}-${everyone ? "everyone" : "checked"}`;
@@ -1402,11 +1388,13 @@ ${xmlCols}
     }, 100);
   };
 
-const findEventTypeByName = (typeName, eventTypes = []) => {
-    // Look for the event type in your eventTypes array
+const findEventTypeByName = (typeName) => {
+    // Use the event types from this page. normalizeEventAttendance calls the
+    // resolver with only the type name, so a defaulted second argument here
+    // used to be an empty array and ticketed events were never detected.
     const found = typeName && (eventTypes || []).find((et) => {
       const etName = et.name || et.eventTypeName || et.displayName || "";
-      return etName.toLowerCase() === typeName.toLowerCase();
+      return etName.toLowerCase() === String(typeName).toLowerCase();
     });
 
     if (found) {
@@ -1466,22 +1454,8 @@ const findEventTypeByName = (typeName, eventTypes = []) => {
   }
 };
 
-  const fetchEventFull = async (event) => {
-    try {
-      let eventId = event.event_id || event.id;
-      if (!eventId) return event;
-      if (eventId.includes("_")) eventId = eventId.split("_")[0];
-      const res = await authFetch(`${BACKEND_URL}/events/${eventId}`);
-      if (res && res.ok) {
-        const data = await res.json();
-        return data || event;
-      }
-      return event;
-    } catch (err) {
-      console.error("Failed to fetch full event:", err);
-      return event;
-    }
-  };
+  const fetchEventFull = async (event) =>
+    fetchEventWithAttendees(authFetch, BACKEND_URL, event);
   const isDateInWeek = (dateStr, which = "current") => {
     if (!dateStr) return false;
     const d = new Date(dateStr);
@@ -3022,7 +2996,16 @@ const getFilteredEventTypes = (allEventTypes) => {
     
     let eventId = event.event_id;
     let sessionId = event.session_id || event.sessionId || null;
-    let eventDate = event.date;
+    // Different event sources use different date keys. Normalize them here so
+    // the edit modal always receives a `date` field it can render and save.
+    let eventDate =
+      event.date ||
+      event.event_date ||
+      event.EventDate ||
+      event.eventDate ||
+      event.displayDate ||
+      event["Date Of Event"] ||
+      "";
     if (eventId && eventId.includes("_")) {
       const parts = eventId.split("_");
       if (parts.length > 0 && isValidObjectId(parts[0])) {

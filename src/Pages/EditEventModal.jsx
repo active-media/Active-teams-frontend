@@ -34,6 +34,29 @@ const normalizeReminderEmails = (value) => {
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
+const isDateField = (key) => {
+  const lowerKey = String(key).toLowerCase();
+  return (
+    (lowerKey.includes('date') &&
+      !lowerKey.includes('datecaptured') &&
+      !lowerKey.includes('display') &&
+      !lowerKey.includes('datetime')) ||
+    lowerKey === 'date'
+  );
+};
+
+const normalizeFieldValue = (key, value) => {
+  if (isDateField(key)) {
+    if (value instanceof Date) {
+      return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+    }
+    if (typeof value === 'string') {
+      return value.split('T')[0].split(' ')[0];
+    }
+  }
+  return value ?? '';
+};
+
 const EditEventModal = ({ isOpen, onClose, event, refreshEvents, authFetch }) => {
   const [formData, setFormData] = useState({});
   const [loading, setLoading] = useState(false);
@@ -156,7 +179,7 @@ const EditEventModal = ({ isOpen, onClose, event, refreshEvents, authFetch }) =>
           let value = cleanEvent[key] ?? '';
 
           const lowerKey = key.toLowerCase();
-          if ((lowerKey.includes('date') && !lowerKey.includes('datecaptured') && !lowerKey.includes('display')) || key === 'date') {
+          if (isDateField(key)) {
             if (value) {
               if (typeof value === 'string') {
                 value = value.split('T')[0];
@@ -274,8 +297,16 @@ const EditEventModal = ({ isOpen, onClose, event, refreshEvents, authFetch }) =>
           }
           return;
         }
-        const isEmptyToRemove = (newValue === '' && originalValue !== undefined && originalValue !== null && originalValue !== '');
-        const isValueChanged = newValue !== originalValue;
+        const comparableOriginal = normalizeFieldValue(key, originalValue);
+        const comparableNew = normalizeFieldValue(key, newValue);
+        const isEmptyToRemove = (
+          comparableNew === '' &&
+          comparableOriginal !== '' &&
+          originalValue !== undefined &&
+          originalValue !== null
+        );
+        const isValueChanged =
+          JSON.stringify(comparableNew) !== JSON.stringify(comparableOriginal);
         if (isEmptyToRemove || isValueChanged) changed.push(key);
       });
       setChangedFields(changed);
@@ -451,15 +482,24 @@ const EditEventModal = ({ isOpen, onClose, event, refreshEvents, authFetch }) =>
       } else {
         const fl = field.toLowerCase();
 
-        if ((fl.includes('date') && !fl.includes('datecaptured') && !fl.includes('display') && !fl.includes('datetime')) || field === 'date') {
+        if (isDateField(field)) {
           if (typeof value === 'string') {
             // Extract just YYYY-MM-DD, remove any time component or timezone
             const dateOnly = value.split('T')[0];
             cleanData[field] = dateOnly;
             console.log(`Saving date field ${field}: ${dateOnly}`);
 
+            // Some event sources store the date under an alias. Keep those in
+            // sync, otherwise the UI updates but the saved date does not.
+            if (field === 'date') {
+              if ('event_date' in event) cleanData['event_date'] = dateOnly;
+              if ('EventDate' in event) cleanData['EventDate'] = dateOnly;
+            }
+
             try {
-              const dateObj = new Date(dateOnly);
+              // Parse as local midday: `new Date('YYYY-MM-DD')` is UTC and can
+              // resolve to the previous day in negative UTC offsets.
+              const dateObj = new Date(`${dateOnly}T12:00:00`);
               const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
               const dayName = days[dateObj.getDay()];
               cleanData['Day'] = dayName;

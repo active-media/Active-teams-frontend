@@ -43,6 +43,11 @@ import { useTheme } from "@mui/material/styles";
 import { AuthContext } from "../contexts/AuthContext";
 import { useOrgConfig } from "../contexts/OrgConfigContext";
 import AddPersonDialog from "../components/AddPersonDialog";
+import {
+  findTaskPerson,
+  getTaskPeopleDirectory,
+  resolveLeaderForTask,
+} from "../utils/taskAssignment";
 
 const GEOAPIFY_API_KEY = import.meta.env.VITE_GEOAPIFY_API_KEY;
 const GEOAPIFY_COUNTRY_CODE = (
@@ -1615,19 +1620,13 @@ const AttendanceModal = ({
     },
   });
 
-  // ─── NEW: Helper to resolve which leader gets the consolidation task ───
-  // Uses leader144 if available, falls back to leader12
-  const resolveAssignedTo = (person) => {
-    const leader144 = displayLeader(person.leader144, "");
-    const leader12 = displayLeader(person.leader12, "");
-    if (leader144 && leader144 !== leader12) {
-      return leader144;
-    }
-    if (leader12) {
-      return leader12;
-    }
-    return null;
-  };
+  // The People screen decides who someone is under; use the shared resolver so
+  // consolidation tasks go to that leader rather than the highest leader id.
+  const resolveAssignedTo = (person) =>
+    resolveLeaderForTask(
+      person,
+      getTaskPeopleDirectory([preloadedPeople, people]),
+    )?.name || null;
 
   const getAttendanceEventId = (eventObject) => {
     if (!eventObject) return "";
@@ -1665,44 +1664,43 @@ const AttendanceModal = ({
   };
 
   const getHighestAvailableLeader = (person) => {
-    if (!person)
-      return { leader: "No Leader Assigned", level: 0, hasLeader: false };
-
-    const leaders = [];
-    if (Array.isArray(person.leaders) && person.leaders.length > 0) {
-      person.leaders.forEach((l) => {
-        if (l?.level != null && l?.name) {
-          leaders.push({ level: l.level, name: l.name });
-        }
-      });
-    }
-
-    // Also consider flat leader fields if the structured array is empty
-    if (leaders.length === 0) {
-      if (!isMissingLeader(person.leader144))
-        leaders.push({ level: 144, name: displayLeader(person.leader144) });
-      if (!isMissingLeader(person.leader12))
-        leaders.push({ level: 12, name: displayLeader(person.leader12) });
-      if (!isMissingLeader(person.leader1))
-        leaders.push({ level: 1, name: displayLeader(person.leader1) });
-    }
-
-    if (leaders.length === 0) {
+    const leader = resolveLeaderForTask(
+      person,
+      getTaskPeopleDirectory([preloadedPeople, people]),
+    );
+    if (!leader) {
       return { leader: "No Leader Assigned", level: 0, hasLeader: false };
     }
-
-    leaders.sort((a, b) => b.level - a.level);
     return {
-      leader: leaders[0].name,
-      level: leaders[0].level,
+      leader: leader.name,
+      level: leader.level,
       hasLeader: true,
+      person: leader.record || null,
+      email: leader.email,
+      id: leader.id,
     };
+  };
+
+  // The People screen is the source of truth for hierarchy. Resolve the
+  // leader's real record there before falling back to fields on the person.
+  const resolveLeaderRecord = (leaderName) => {
+    const target = String(leaderName || "").trim().toLowerCase();
+    if (!target || target === "no leader assigned") return null;
+    return findTaskPerson(
+      getTaskPeopleDirectory([preloadedPeople, people]),
+      { name: target, email: target },
+    );
   };
 
   // ─── NEW: Resolve a leader's email from the person's structured leaders array ───
   // Mirrors the ServiceCheckIn resolveLeaderEmail helper
   const resolveLeaderEmail = (leaderName, person) => {
     if (!leaderName || !person) return "";
+
+    const directoryLeader = resolveLeaderRecord(leaderName);
+    if (directoryLeader?.email) {
+      return String(directoryLeader.email).trim().toLowerCase();
+    }
 
     if (Array.isArray(person.leaders)) {
       const found = person.leaders.find(
@@ -1721,6 +1719,7 @@ const AttendanceModal = ({
   const createCellConsolidationTaskForLeader = async ({
     leaderName,
     leaderEmail,
+    leaderId,
     person,
     eventId,
   }) => {
@@ -1743,7 +1742,8 @@ const AttendanceModal = ({
       dueDate.setHours(dueDate.getHours() + 24);
 
       const taskPayload = {
-        memberID: currentUser?.id || "",
+        memberID: leaderId || currentUser?.id || "",
+        assigned_to_user_id: leaderId || "",
         name: leaderName,
         taskType: "Cell Consolidation",
         contacted_person: {
@@ -1802,8 +1802,11 @@ const AttendanceModal = ({
     }
 
     const nameParts = (person.fullName || "").trim().split(" ");
-    const personName = nameParts[0] || "";
-    const personSurname = nameParts.slice(1).join(" ") || "";
+    const personName = person.name || nameParts[0] || "";
+    const personSurname = person.surname || nameParts.slice(1).join(" ") || "";
+    const leaderRecord = resolveLeaderRecord(assignedTo);
+    const resolvedLeaderEmail = resolveLeaderEmail(assignedTo, person);
+    const assignedToName = leaderRecord?.fullName || assignedTo;
     console.log("LOOK HERE!",event)
     const payload = {
       person_name: personName,
@@ -1812,8 +1815,10 @@ const AttendanceModal = ({
       person_phone: person.phone || "",
       decision_type: decisionType, // "first_time" or "recommitment"
       decision_date: new Date().toISOString().split("T")[0],
-      assigned_to: assignedTo,
-      assigned_to_email: "",
+      assigned_to: assignedToName,
+      assigned_to_email: resolvedLeaderEmail,
+      assigned_to_user_id:
+        leaderRecord?._id || leaderRecord?.person_id || leaderRecord?.id || "",
       event_id: eventId || "",
       source: "cell_consolidation",
       leaders: [person.leader12, person.leader144].filter(
@@ -2254,7 +2259,7 @@ const AttendanceModal = ({
 
       setPersistentCommonAttendees(persistentList);
 
-      const isCompleted = true
+      const isCompleted =
         event.status === "complete" ||
         event.status === "did_not_meet";
 
@@ -3084,28 +3089,36 @@ const AttendanceModal = ({
           return newState;
         });
       }
-      toast.success("Removed associated attendee")
+      toast.success("Removed associated attendee");
       try {
-      const payload = {
-        "associate": false,
-        "attendee":{"person_id":personId},
-        "session_id": event?.session_id,
-        "event_name": event?.event_name
-      }
-      
-      const response = await authFetch(
+        const payload = {
+          associate: false,
+          attendee: {
+            person_id: personId,
+            id: personId,
+            full_name: personName || "",
+          },
+          session_id: event?.session_id,
+          event_name:
+            event?.eventName || event?.event_name || event?.["Event Name"] || "",
+          event_type: event?.eventType || event?.event_type || "cells",
+        };
+
+        const response = await authFetch(
           `${BACKEND_URL}/events/${event?.event_id}/persistent-attendees`,
-          { method: "PUT",
-            body: JSON.stringify(payload)
-          }
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          },
         );
-        if (!response.ok){
-          toast.error("Failed to save to database, but person is added locally");
+        if (!response.ok) {
+          toast.error("Failed to save removal to database. Please try again.");
         }
-    }catch(e){
-      console.error("Failed to remove associate",e)
-      toast.error("Failed to save to database, but person is added locally");
-    }
+      } catch (e) {
+        console.error("Failed to remove associate", e);
+        toast.error("Failed to save removal to database. Please try again.");
+      }
 
     } catch (error) {
       console.error("Error removing attendee:", error);
@@ -3113,7 +3126,18 @@ const AttendanceModal = ({
     }
   };
 
-  const getAllCommonAttendees = () => {
+  const attendeeFullName = (attendee) => {
+    if (!attendee) return "Unknown Person";
+    if (attendee.fullName || attendee.full_name) {
+      return attendee.fullName || attendee.full_name;
+    }
+    // Backend records variously use lower-case or capitalized name keys.
+    const first = attendee.name || attendee.Name || "";
+    const last = attendee.surname || attendee.Surname || attendee.last_name || "";
+    return `${first} ${last}`.trim() || attendee.email || "Unknown Person";
+  };
+
+  const getAllCommonAttendees = useCallback(() => {
     const persistent = [...(persistentCommonAttendees || [])];
     let savedAttendees = [];
 
@@ -3134,7 +3158,13 @@ const AttendanceModal = ({
           combinedMap.set(attendeeId, {
             id: attendeeId,
             person_id: att.person_id || "",
-            fullName: att.fullName || att.full_name || "Unknown Person",
+            name: att.name || att.Name || String(att.fullName || att.full_name || "").split(" ")[0],
+            fullName: attendeeFullName(att),
+            surname:
+              att.surname ||
+              att.Surname ||
+              att.last_name ||
+              String(att.fullName || att.full_name || "").split(" ").slice(1).join(" "),
             email: att.email || "",
             leader12: att.leader12 || "",
             leader144: att.leader144 || "",
@@ -3157,7 +3187,19 @@ const AttendanceModal = ({
         if (attendeeId && !combinedMap.has(attendeeId)) {
           combinedMap.set(attendeeId, {
             id: attendeeId,
-            fullName: savedAtt.fullName || savedAtt.name || "Unknown Person",
+            name:
+              savedAtt.name ||
+              savedAtt.Name ||
+              String(savedAtt.fullName || savedAtt.full_name || "").split(" ")[0],
+            fullName: attendeeFullName(savedAtt),
+            surname:
+              savedAtt.surname ||
+              savedAtt.Surname ||
+              savedAtt.last_name ||
+              String(savedAtt.fullName || savedAtt.full_name || "")
+                .split(" ")
+                .slice(1)
+                .join(" "),
             email: savedAtt.email || "",
             leader12: savedAtt.leader12 || "",
             leader144: savedAtt.leader144 || "",
@@ -3176,7 +3218,7 @@ const AttendanceModal = ({
     });
 
     return Array.from(combinedMap.values());
-  };
+  }, [persistentCommonAttendees, event]);
 
   const attendeesCount = Object.keys(checkedIn).filter(
     (id) => checkedIn[id],
@@ -3196,16 +3238,17 @@ const AttendanceModal = ({
   ).length;
   console.log("Re-commitment decisions count:", reCommitmentCount);
 
-  const [filteredCommonAttendees, setFilteredCommonAttendees] = useState([])
-  useEffect(()=>{
-     const filtered = getAllCommonAttendees().filter(
-      (person) =>
-        person.fullName.toLowerCase().includes(searchName.toLowerCase()) ||
-        person.email.toLowerCase().includes(searchName.toLowerCase()),
-    );
-   
+  const [filteredCommonAttendees, setFilteredCommonAttendees] = useState([]);
+  useEffect(() => {
+    const term = searchName.trim().toLowerCase();
+    const filtered = getAllCommonAttendees().filter((person) => {
+      if (!term) return true;
+      const name = String(person?.fullName || person?.name || "").toLowerCase();
+      const email = String(person?.email || "").toLowerCase();
+      return name.includes(term) || email.includes(term);
+    });
     setFilteredCommonAttendees(filtered);
-  },[persistentCommonAttendees])
+  }, [getAllCommonAttendees, searchName]);
 
   const subtotals = isTicketedEvent
     ? computeTicketSubtotals(filteredCommonAttendees, (person) => {
@@ -3416,6 +3459,7 @@ const AttendanceModal = ({
                       await createCellConsolidationTaskForLeader({
                         leaderName: leaderInfo.leader,
                         leaderEmail: resolvedLeaderEmail,
+                        leaderId: leaderInfo.id || "",
                         person: attendee,
                         eventId,
                       });
@@ -3898,9 +3942,11 @@ const AttendanceModal = ({
           createdPerson,
         );
         if (resolvedLeaderEmail) {
+          const leaderRecord = resolveLeaderRecord(leaderInfo.leader);
           await createCellConsolidationTaskForLeader({
-            leaderName: leaderInfo.leader,
+            leaderName: leaderRecord?.fullName || leaderInfo.leader,
             leaderEmail: resolvedLeaderEmail,
+            leaderId: leaderRecord?._id || leaderRecord?.person_id || "",
             person: createdPerson,
             eventId,
           });
@@ -4957,8 +5003,9 @@ const AttendanceModal = ({
                             ? calculateFinancials(person.id)
                             : null;
                           const nameParts = (person.fullName || person.full_name || "").split(" ");
-                          const firstName = nameParts[0] || "";
-                          const lastName = nameParts.slice(1).join(" ") || "";
+                          const firstName = person.name || nameParts[0] || "";
+                          const lastName =
+                            person.surname || nameParts.slice(1).join(" ") || "";
 
                           console.log("PRICE TIERS", eventPriceTiers)
 

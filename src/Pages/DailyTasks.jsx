@@ -7,6 +7,11 @@ import { AuthContext } from "../contexts/AuthContext";
 import { useTaskUpdate } from "../contexts/TaskUpdateContext";
 import { getSpecialTaskLabel, mergeTaskResults } from "../utils/dailyTaskHelpers";
 import {
+  findTaskPerson,
+  getTaskPeopleDirectory,
+  resolveLeaderForTask,
+} from "../utils/taskAssignment";
+import {
   Box,
   Button,
   TextField,
@@ -1427,6 +1432,34 @@ export default function DailyTasks() {
     [isAdmin, allPeople, teamPeopleObjects],
   );
 
+  const taskDirectory = useMemo(
+    () => getTaskPeopleDirectory(allPeople),
+    [allPeople],
+  );
+
+  // Resolve the correct assignee for a task using the People directory.
+  // The contacted person's leader chain (leader12 → leader1 → leader144 → leader1728)
+  // is the source of truth, not whatever the task's assigned_to field happens to say.
+  const resolveTaskAssignee = useCallback(
+    (task) => {
+      if (!task) return null;
+
+      // Find the contacted person in the People directory
+      const contactedPerson = findTaskPerson(taskDirectory, {
+        id: task.contacted_person_id || task.contactedPersonId || task.person_id,
+        email: task.contacted_person?.email || task.contactedPersonEmail,
+        name: task.contacted_person?.name || task.person_name || task.personName,
+      });
+
+      if (!contactedPerson) return null;
+
+      // Resolve who this person is actually under using the leader hierarchy
+      const leader = resolveLeaderForTask(contactedPerson, taskDirectory);
+      return leader ? { name: leader.name, email: leader.email, id: leader.id } : null;
+    },
+    [taskDirectory],
+  );
+
   const filterCounts = useMemo(
     () =>
       tasks.reduce(
@@ -1497,6 +1530,7 @@ export default function DailyTasks() {
     contactedPersonPhone: "",
     assignedTo: currentUserFullName || "Me",
     assignedEmail: user?.email || "",
+    assignedId: user?.id || "",
     dueDate: getTodayDateInput(),
     dueTime: getCurrentTimeInput(),
     taskStage: "Open",
@@ -1525,6 +1559,7 @@ export default function DailyTasks() {
     contactedPersonPhone: "",
     assignedTo: currentUserFullName || "Me",
     assignedEmail: user?.email || "",
+    assignedId: user?.id || "",
     dueDate: getTodayDateInput(),
     dueTime: getCurrentTimeInput(),
     taskStage: "Open",
@@ -1588,10 +1623,25 @@ export default function DailyTasks() {
     );
 
     const currentStatus = normalizeStage(task.taskStage || task.status);
-    const assigneeEmail = task.assigned_to_email || task.assignedfor || user?.email || "";
-    const matchedAssignee = allPeople.find(
-      (person) => person.email && person.email === assigneeEmail.toLowerCase(),
-    );
+    // Use the People directory to resolve who the task should be under,
+    // not whatever the task's assigned_to field happens to say.
+    const resolvedAssignee = resolveTaskAssignee(task);
+    const taskDirectory = getTaskPeopleDirectory(allPeople);
+    const taskIdentity = {
+      id: task.assigned_to_user_id,
+      email: task.assigned_to_email || task.assignedfor,
+      name: task.name === "Unknown" ? "" : task.name,
+    };
+    const matchedAssignee =
+      resolvedAssignee
+        ? findTaskPerson(taskDirectory, resolvedAssignee)
+        : findTaskPerson(taskDirectory, taskIdentity);
+    const assigneeEmail =
+      resolvedAssignee?.email ||
+      taskIdentity.email ||
+      matchedAssignee?.email ||
+      user?.email ||
+      "";
 
     const taskKindLabel = `${task.taskKind || ""} ${task.taskType || ""}`.toLowerCase();
     const isVisitTask =
@@ -1609,11 +1659,17 @@ export default function DailyTasks() {
       contactedPersonEmail: recipientPerson.email,
       contactedPersonPhone: recipientPerson.phone,
       assignedTo:
+        resolvedAssignee?.name ||
         matchedAssignee?.fullName ||
         (task.name && task.name !== "Unknown" ? task.name : "") ||
         currentUserFullName ||
         "Me",
       assignedEmail: assigneeEmail,
+      assignedId:
+        resolvedAssignee?.id ||
+        matchedAssignee?._id ||
+        task.assigned_to_user_id ||
+        "",
       dueDate: toLocalDateInput(task.followup_date || task.date),
       dueTime: toLocalTimeInput(task.followup_date || task.date),
       taskStage: currentStatus,
@@ -1689,33 +1745,30 @@ export default function DailyTasks() {
 
     setSubmitting(true);
     try {
-      let assigneeEmail = (taskData.assignedEmail || "").trim().toLowerCase();
-      let resolvedAssigneeName = assigneeName;
+      const normalizedAssigneeName = assigneeName.toLowerCase().trim();
+      const directory = getTaskPeopleDirectory(assigneePeople);
+      const selectedAssignee = findTaskPerson(directory, {
+        id: taskData.assignedId || editingTask?.assigned_to_user_id,
+        email: taskData.assignedEmail,
+        name: taskData.assignedEmail ? "" : normalizedAssigneeName,
+      });
 
-      if (!assigneeEmail) {
-        const normalizedAssigneeName = assigneeName.toLowerCase().trim();
-        const match = assigneePeople.find(
-          (candidate) =>
-            candidate.fullNameLower === normalizedAssigneeName ||
-            candidate.email === normalizedAssigneeName,
-        );
-        if (match) {
-          assigneeEmail = match.email;
-          resolvedAssigneeName = match.fullName;
-        } else if (
-          normalizedAssigneeName !==
-          (currentUserFullName || "Me").toLowerCase().trim()
-        ) {
-          throw new Error("Please select an assignee from the list.");
-        }
+      if (!selectedAssignee) {
+        throw new Error("Please select an assignee from the people list.");
+      }
+
+      let assigneeEmail = selectedAssignee.email || "";
+      if (
+        !assigneeEmail &&
+        (selectedAssignee._id || "") === (user?.id || "") &&
+        user?.email
+      ) {
+        assigneeEmail = String(user.email).trim().toLowerCase();
       }
       if (!assigneeEmail) {
-        assigneeEmail = (user?.email || "").trim().toLowerCase();
-        resolvedAssigneeName = currentUserFullName || "Me";
+        throw new Error("The selected assignee does not have an email address.");
       }
-      const selectedAssignee = assigneePeople.find(
-        (candidate) => candidate.email === assigneeEmail,
-      );
+      const resolvedAssigneeName = selectedAssignee.fullName || assigneeName;
 
       const dueDatePart = taskData.dueDate || getTodayDateInput();
       const dueTimePart = taskData.dueTime || getCurrentTimeInput();
@@ -2080,7 +2133,16 @@ export default function DailyTasks() {
             <div className="dt-empty">No tasks in this view.</div>
           ) : (
             <>
-              {visibleTasks.map((task) => (
+              {visibleTasks.map((task) => {
+                // Use the People directory to resolve who the task should be under,
+                // not whatever the task's assigned_to field happens to say.
+                const resolvedAssignee = resolveTaskAssignee(task);
+                const assignee = resolvedAssignee || findTaskPerson(taskDirectory, {
+                  id: task.assigned_to_user_id,
+                  email: task.assigned_to_email || task.assignedfor,
+                  name: task.name === "Unknown" ? "" : task.name,
+                });
+                return (
                 <div
                   key={task._id || task.id || `${task.name}-${task.date}`}
                   className="dt-row"
@@ -2096,7 +2158,7 @@ export default function DailyTasks() {
                     )}
                     <div className="dt-row-name">{task.person || "No recipient"}</div>
                     <div className="dt-row-sub">
-                      {task.name} <span style={{ margin: "0 6px" }}>•</span> {task.type}
+                      {assignee?.fullName || task.name || "Unassigned"} <span style={{ margin: "0 6px" }}>•</span> {task.type}
                     </div>
                   </div>
                   <div className="dt-row-meta">
@@ -2104,7 +2166,8 @@ export default function DailyTasks() {
                     <span className="dt-row-date">{formatTaskDate(task.date)}</span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
               {loadingMore &&
                 Array.from({ length: 2 }).map((_, i) => <TaskRowSkeleton key={`more-${i}`} />)}
             </>

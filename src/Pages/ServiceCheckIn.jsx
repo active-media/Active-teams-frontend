@@ -858,6 +858,23 @@ function ServiceCheckIn() {
     finally { setIsLoadingEvents(false); setIsLoadingHistory(false); }
   }, [fetchAllServiceEvents, attendees, transformEvents, filterValidEvents]);
 
+  // People added on the People screen (or in another tab) must show up here
+  // without a full page reload. The cache timestamp is reset by
+  // notifyPeopleUpdated(), and this also covers updates from other tabs.
+  const refreshPeopleFromCache = useCallback(async ({ silent = true } = {}) => {
+    try {
+      const response = await authFetch(`${BASE_URL}/cache/people`);
+      const people = await fetchCompletePeopleCache(authFetch, response);
+      window.globalPeopleCache = people;
+      window.globalCacheTimestamp = Date.now();
+      setAttendees(people.map(normalisePerson));
+      return people;
+    } catch (err) {
+      if (!silent) toast.error("Failed to refresh people.");
+      return null;
+    }
+  }, [authFetch]);
+
   // The full history is only needed on the Event history tab, so load it the
   // first time that tab is opened instead of on every page load.
   const historyLoaded = useRef(false);
@@ -897,16 +914,34 @@ function ServiceCheckIn() {
         if (data && isMounted) commitRealTimeData(data);
       });
     };
+    const handlePeopleUpdated = () => {
+      refreshPeopleFromCache().then((people) => {
+        if (people && isMounted) {
+          fetchRealTimeEventData(currentSessionId).then((data) => {
+            if (data && isMounted) commitRealTimeData(data);
+          });
+        }
+      });
+    };
     window.addEventListener("attendanceUpdated", handleAttendanceUpdated);
+    window.addEventListener("peopleUpdated", handlePeopleUpdated);
     const evInterval = setInterval(() => {
       if (checkInLoadingRef.current.size === 0) fetchEvents();
     }, 30_000);
+    const peopleInterval = setInterval(() => {
+      const stamp = getCacheTimestamp();
+      if (!stamp || Date.now() - stamp >= CACHE_DURATION) {
+        refreshPeopleFromCache();
+      }
+    }, 60_000);
     return () => {
       isMounted = false;
       window.removeEventListener("attendanceUpdated", handleAttendanceUpdated);
+      window.removeEventListener("peopleUpdated", handlePeopleUpdated);
       clearInterval(evInterval);
+      clearInterval(peopleInterval);
     };
-  }, [currentSessionId, fetchRealTimeEventData, fetchEvents, commitRealTimeData]);
+  }, [currentSessionId, fetchRealTimeEventData, fetchEvents, commitRealTimeData, refreshPeopleFromCache]);
 
   const getFilteredClosedEvents = useCallback(() => {
     const closed = events.filter((event) => {
@@ -1520,9 +1555,28 @@ function ServiceCheckIn() {
     return { leader: "No Leader Assigned", level: 12, hasLeader: false };
   }, [normalizeLeaderValue]);
 
+  // The People screen is the source of truth for hierarchy. Resolve the
+  // leader's actual record there before falling back to fields on the person.
+  const resolveLeaderRecord = useCallback((leaderName) => {
+    if (!leaderName || leaderName === "No Leader Assigned") return null;
+    const target = String(leaderName).trim().toLowerCase();
+    return (attendees || []).find((person) => {
+      const fullName = (
+        person?.fullName ||
+        `${person?.name || ""} ${person?.surname || ""}`.trim()
+      ).toLowerCase();
+      return fullName === target || String(person?.email || "").toLowerCase() === target;
+    }) || null;
+  }, [attendees]);
+
   // Helper function to resolve leader email from person object
   const resolveLeaderEmail = useCallback((leaderName, person) => {
     if (!leaderName || !person) return "";
+
+    const directoryLeader = resolveLeaderRecord(leaderName);
+    if (directoryLeader?.email) {
+      return String(directoryLeader.email).trim().toLowerCase();
+    }
 
     const normalizedLeaderName = (leaderName || "").trim().toLowerCase();
     const directFields = [
@@ -1552,12 +1606,13 @@ function ServiceCheckIn() {
       }
     }
     return "";
-  }, [normalizeLeaderValue]);
+  }, [normalizeLeaderValue, resolveLeaderRecord]);
 
   // Create task for leader when new person is added
   const createNewPersonTaskForLeader = useCallback(async ({
     leaderName,
     leaderEmail,
+    leaderId,
     person,
     eventId,
   }) => {
@@ -1574,7 +1629,8 @@ function ServiceCheckIn() {
       dueDate.setHours(dueDate.getHours() + 24);
 
       const taskPayload = {
-        memberID: user?.id || "",
+        memberID: leaderId || user?.id || "",
+        assigned_to_user_id: leaderId || "",
         name: leaderName,
         taskType: "Service follow up",
         contacted_person: {
@@ -1692,11 +1748,13 @@ function ServiceCheckIn() {
         // New person tasks must be assigned to Leader @12 (not lowest/highest available leader).
         const leaderInfo = getLeaderAt12(newPersonForGrid);
         if (leaderInfo.hasLeader) {
+          const leaderRecord = resolveLeaderRecord(leaderInfo.leader);
           const resolvedLeaderEmail = resolveLeaderEmail(leaderInfo.leader, newPersonForGrid);
           if (resolvedLeaderEmail) {
             await createNewPersonTaskForLeader({
-              leaderName: leaderInfo.leader,
+              leaderName: leaderRecord?.fullName || leaderInfo.leader,
               leaderEmail: resolvedLeaderEmail,
+              leaderId: leaderRecord?._id || leaderRecord?.person_id || "",
               person: newPersonForGrid,
               eventId: cleanEventId(currentSessionId),
             });
@@ -1706,7 +1764,7 @@ function ServiceCheckIn() {
         console.error("Failed to create new person task:", taskErr);
       }
     } catch (error) { toast.error(error.message || "Failed to save person"); }
-  }, [currentSessionId, editingPerson, formData, authFetch, getEventId, fetchRealTimeEventData, createNewPersonTaskForLeader, getHighestAvailableLeader, resolveLeaderEmail, commitRealTimeData]);
+  }, [currentSessionId, editingPerson, formData, authFetch, getEventId, fetchRealTimeEventData, createNewPersonTaskForLeader, getHighestAvailableLeader, resolveLeaderEmail, resolveLeaderRecord, commitRealTimeData]);
 
   const handleFinishConsolidation = useCallback(async (task) => {
     if (!currentSessionId) return;
@@ -2942,6 +3000,7 @@ const mainColumns = useMemo(() => {
         open={consolidationOpen} onClose={() => setConsolidationOpen(false)}
         attendeesWithStatus={attendeesWithStatus} onFinish={handleFinishConsolidation}
         consolidatedPeople={filteredConsolidatedPeople} currentSessionId={currentSessionId}
+        peopleDirectory={attendees}
         eventId={getEventId(currentSessionId)}
       />
     </Box>
@@ -2971,12 +3030,15 @@ function ActionButtons({
       </Tooltip>
       <Tooltip title={currentSessionId ? "Consolidation" : "Select event first"}>
         <span>
-          <EmojiPeopleIcon onClick={handleConsolidationClick} sx={{
-            cursor: currentSessionId ? "pointer" : "not-allowed", fontSize: iconSz,
-            color: iconColor, filter: iconFilter,
-            opacity: currentSessionId ? 1 : 0.4,
-            "&:hover": { color: currentSessionId ? "secondary.main" : iconColor },
-          }} />
+          <EmojiPeopleIcon 
+            data-testid="EmojiPeopleIcon"
+            onClick={handleConsolidationClick} 
+            sx={{
+              cursor: currentSessionId ? "pointer" : "not-allowed", fontSize: iconSz,
+              color: iconColor, filter: iconFilter,
+              opacity: currentSessionId ? 1 : 0.4,
+              "&:hover": { color: currentSessionId ? "secondary.main" : iconColor },
+            }} />
         </span>
       </Tooltip>
       <Tooltip title={currentSessionId ? "Save and Close Event" : "Select event first"}>

@@ -9,6 +9,7 @@ import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { AuthContext } from "../contexts/AuthContext";
 import { getTokens, DISPLAY, BODY, inputSx, outlinedBtnSx, primaryBtnSx } from "../theme/checkinTokens";
+import { notifyPeopleUpdated } from "../utils/peopleCache";
 
 const BASE_URL = `${import.meta.env.VITE_BACKEND_URL}`;
 const GEOAPIFY_API_KEY = import.meta.env.VITE_GEOAPIFY_API_KEY;
@@ -596,6 +597,7 @@ export default function AddPersonDialog({
         const response = await authFetch(`${BASE_URL}/people/${personId}`, { method: "PATCH", body: JSON.stringify(payload) });
         if (response.ok) {
           const data = await response.json();
+          notifyPeopleUpdated();
           onSave({
             _id: personId,
             name: data.person?.Name || payload.name,
@@ -624,6 +626,7 @@ export default function AddPersonDialog({
           const data = await response.json();
           const created = data.person || data;
           peopleStore.ready = false;
+          notifyPeopleUpdated();
 
           // Do not auto-create a consolidation record when adding a person.
           // Consolidations are captured manually; consolidation tasks are created

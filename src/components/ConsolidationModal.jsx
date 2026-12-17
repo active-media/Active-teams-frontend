@@ -103,12 +103,67 @@ function getLeaderAt12(person) {
   return { leader: "No Leader Assigned", level: 0, hasLeader: false };
 }
 
+const personName = (person) =>
+  String(
+    person?.fullName ||
+      person?.full_name ||
+      `${person?.Name || person?.name || ""} ${person?.Surname || person?.surname || ""}`.trim() ||
+      person?.Email ||
+      person?.email ||
+      "",
+  ).trim();
+
+const personEmail = (person) =>
+  String(person?.Email || person?.email || person?.mail || "").trim().toLowerCase();
+
+const personId = (person) =>
+  person?.person_id || person?.personId || person?._id || person?.id || "";
+
+/**
+ * Resolve the actual leader record from the People directory. The directory
+ * shown on the People screen is the source of truth for who leads whom, so the
+ * task must be assigned to that person's id/email rather than to whichever
+ * fallback the backend happens to pick.
+ */
+function resolveLeaderIdentity(leaderName, recipient, peopleDirectory = []) {
+  if (!leaderName || leaderName === "No Leader Assigned") {
+    return { id: "", email: "", name: "" };
+  }
+
+  const target = personName({ name: leaderName }).toLowerCase();
+  const byName = (peopleDirectory || []).find(
+    (person) => personName(person).toLowerCase() === target,
+  );
+  if (byName) {
+    return { id: personId(byName), email: personEmail(byName), name: personName(byName) };
+  }
+
+  if (Array.isArray(recipient?.leaders)) {
+    const match = recipient.leaders.find(
+      (leader) =>
+        personName({
+          name: leader?.name || leader?.full_name || leader?.leader_name || leader?.leaderName,
+        }).toLowerCase() === target,
+    );
+    if (match) {
+      return {
+        id: match.person_id || match.personId || match._id || match.id || "",
+        email: String(match.email || match.Email || "").trim().toLowerCase(),
+        name: leaderName,
+      };
+    }
+  }
+
+  return { id: "", email: "", name: leaderName };
+}
+
 const ConsolidationModal = ({
   open,
   onClose,
   onFinish,
   attendeesWithStatus = [],
   consolidatedPeople = [],
+  peopleDirectory = [],
   currentSessionId,
   eventId,
 }) => {
@@ -365,26 +420,38 @@ const ConsolidationModal = ({
     ];
 
     try {
+      const leaderIdentity = resolveLeaderIdentity(
+        leaderInfo.leader,
+        recipient,
+        peopleDirectory,
+      );
       const resolvedLeaderEmail = resolveLeaderEmail(
         leaderInfo.leader,
         recipient,
       );
-      // Normalize email to lowercase to ensure consistency
-      const normalizedLeaderEmail = (resolvedLeaderEmail || "").trim().toLowerCase();
+      // Prefer the People directory record: the People screen is the source of
+      // truth for who the recipient is under.
+      const normalizedLeaderEmail = (
+        leaderIdentity.email || resolvedLeaderEmail || ""
+      )
+        .trim()
+        .toLowerCase();
+      const assignedToName = leaderIdentity.name || leaderInfo.leader;
 
       const consolidationData = {
         session_id: cleanEventId(currentSessionId),
         event_id: eventId,
-        memberID: leaderInfo.person_id,
-        person_id: recipient.person_id ,
+        memberID: leaderIdentity.id || leaderInfo.person_id || "",
+        person_id: personId(recipient),
         person_name: recipient.Name || recipient.name || "",
         person_surname: recipient.Surname || recipient.surname || "",
         person_email: recipient.Email || recipient.email || "",
         person_phone: recipient.Phone || recipient.phone || "",
         decision_type: decisionType,
         decision_date: new Date().toISOString().split("T")[0],
-        assigned_to: leaderInfo.leader,
+        assigned_to: assignedToName,
         assigned_to_email: normalizedLeaderEmail,
+        assigned_to_user_id: leaderIdentity.id || "",
         leaders: leadersArray,
         source: "service_consolidation",
         person_data: {
@@ -503,6 +570,7 @@ const ConsolidationModal = ({
       onClose={onClose}
       fullWidth
       maxWidth="sm"
+      data-testid="consolidation-modal"
       PaperProps={{
         sx: {
           borderRadius: "18px",

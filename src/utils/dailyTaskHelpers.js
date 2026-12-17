@@ -19,7 +19,13 @@ export const mergeTaskResults = (...taskGroups) => {
       existing
         ? {
             ...existing,
-            ...task,
+            // Empty values from one endpoint must not erase identity fields
+            // supplied by the other (e.g. assignee email or id).
+            ...Object.fromEntries(
+              Object.entries(task).filter(
+                ([, value]) => value !== "" && value !== null && value !== undefined,
+              ),
+            ),
             source_display:
               getSpecialTaskLabel(task) ||
               getSpecialTaskLabel(existing) ||

@@ -59,6 +59,7 @@ import AddPersonDialog from "../components/AddPersonDialog";
 import PeopleListView from "../components/PeopleListView";
 import DeleteConfirmationModal from "../components/DeleteConfirmationModal";
 import PeopleImportFAB from "../components/PeopleImportFAB";
+import { notifyPeopleUpdated } from "../utils/peopleCache";
 
 if (!window.globalPeopleCache) window.globalPeopleCache = null;
 if (!window.globalCacheTimestamp) window.globalCacheTimestamp = null;
@@ -965,6 +966,7 @@ export const PeopleSection = () => {
         isFetchingRef.current = false;
         peopleFetchPromiseRef.current = null;
         await fetchAllPeople(true);
+        notifyPeopleUpdated();
         if (!silent)
           setSnackbar({
             open: true,
@@ -1285,6 +1287,7 @@ export const PeopleSection = () => {
 
       if (editingPerson) {
         updatePersonInCache(editingPerson._id, mappedPerson);
+        notifyPeopleUpdated();
         setSnackbar({
           open: true,
           message: "Person updated successfully",
@@ -1299,6 +1302,7 @@ export const PeopleSection = () => {
           mappedPerson._id &&
           (list || []).some((p) => safeStr(p._id) === mappedPerson._id);
         if (!present && mappedPerson._id) addPersonToCache(mappedPerson);
+        notifyPeopleUpdated();
         setSnackbar({
           open: true,
           message: "Person added successfully",

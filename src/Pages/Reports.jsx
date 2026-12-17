@@ -236,7 +236,12 @@ const location = useLocation();
 
   useEffect(() => {
     if (!reportType) return undefined;
-    if (periodValue.isCustom && (!periodValue.start_date || !periodValue.end_date)) return undefined;
+    if (periodValue.isCustom && (!periodValue.start_date || !periodValue.end_date)) {
+      setLoading(false);
+      setEnvelope(null);
+      setError({ message: "Choose both a start date and an end date to run this report." });
+      return undefined;
+    }
     let active = true;
     setLoading(true);
     setError(null);
