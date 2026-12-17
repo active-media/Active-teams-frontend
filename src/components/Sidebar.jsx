@@ -383,23 +383,37 @@ export default function Sidebar({ mode, setMode, installPromptEvent, onInstallPr
       }}
     >
       <Box sx={{ padding: 2, display: 'flex', justifyContent: 'center', mt: "15px" }}>
-        <img
-          src={orgLogo}
-          alt={`${user?.Organization || user?.organization || 'Active Church'} Logo`}
-          onLoad={(event) => {
-            const { naturalWidth, naturalHeight } = event.currentTarget;
-            setIsVerticalLogo(naturalHeight > naturalWidth);
+        <Box
+          sx={{
+            width: '100%',
+            minHeight: 100,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 2,
+            px: 1,
+            py: 0.5,
+            bgcolor: isDark && !hasCustomLogo ? 'rgba(255,255,255,0.92)' : 'transparent',
           }}
-          style={{
-            maxWidth: '100%',
-            maxHeight: '100px',
-            width: isVerticalLogo ? '100%' : 'auto',
-            height: isVerticalLogo ? '100px' : 'auto',
-            objectFit: isVerticalLogo ? 'fill' : 'contain',
-            borderRadius: 8,
-            filter: isDark && !hasCustomLogo ? 'invert(1) brightness(2)' : 'none',
-          }}
-        />
+        >
+          <img
+            src={orgLogo}
+            alt={`${user?.Organization || user?.organization || 'Active Church'} Logo`}
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              setIsVerticalLogo(naturalHeight > naturalWidth);
+            }}
+            style={{
+              maxWidth: '100%',
+              maxHeight: '100px',
+              width: isVerticalLogo ? '100%' : 'auto',
+              height: isVerticalLogo ? '100px' : 'auto',
+              objectFit: 'contain',
+              borderRadius: 8,
+              display: 'block',
+            }}
+          />
+        </Box>
       </Box>
 
       <List sx={{ flexGrow: 1 }}>

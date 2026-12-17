@@ -18,17 +18,17 @@
   flex: 0 0 100%;
   position: relative;
   width: 100%;
+  min-width: 100%;
   height: 100%;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: contain;
+  background: #e9e0d7;
 }
 
 .slideImage {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
+  object-position: center center;
 }
 
 .dots {
@@ -78,17 +78,19 @@
 @media (max-width: 600px) {
   .slider {
     min-height: 320px;
+    height: calc(100svh - 56px);
   }
 
   .slide {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    min-width: 100%;
+    height: 100%;
   }
 
   .slideImage {
-    width: 90%;
-    height: 60%;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
   }
 
   .dots {
