@@ -190,43 +190,59 @@ const EventHistoryModal = React.memo(({ open, onClose, event, type, data = [], i
           ? ['Name', 'Surname', 'Email', 'Phone', 'Decision Type', 'Assigned To', 'Status', 'Leader @1', 'Leader @12', 'Leader @144']
           : ['Name', 'Surname', 'Email', 'Phone', 'Leader @1', 'Leader @12', 'Leader @144'];
 
+    const splitName = (item = {}) => {
+      const first = String(item.name || item.person_name || item.Name || item.first_name || item.firstName || '').trim();
+      const last = String(item.surname || item.person_surname || item.Surname || item.last_name || item.lastName || '').trim();
+      const full = String(item.full_name || item.fullName || item.person_full_name || '').trim();
+      if (first || last) return { first, last, full: full || [first, last].filter(Boolean).join(' ') };
+      if (full) {
+        const parts = full.split(/\s+/).filter(Boolean);
+        return { first: parts[0] || '', last: parts.slice(1).join(' '), full };
+      }
+      return { first: '', last: '', full: '' };
+    };
+
     const rows = filteredData.map((item) => {
+      const name = splitName(item);
+      const email = item.email || item.person_email || item.Email || '';
+      const phone = item.phone || item.person_phone || item.number || item.Number || '';
+
       if (activeTab === 1) {
         return [
-          item.full_name || [item.name, item.surname].filter(Boolean).join(" ") || "",
-          item.email || item.person_email || "",
-          item.phone || item.person_phone || "",
-          item.gender || "",
-          item.invitedBy || item.invited_by || "",
-          getLeader(item, ['leader1', 'leader_at_1', 'leader_1'], ''),
-          getLeader(item, ['leader12', 'leader_at_12', 'leader_12'], ''),
-          getLeader(item, ['leader144', 'leader_at_144', 'leader_144'], ''),
+          name.full || [name.first, name.last].filter(Boolean).join(' '),
+          email,
+          phone,
+          item.gender || item.Gender || '',
+          item.invitedBy || item.invited_by || '',
+          getLeader(item, ['leader1', 'leader_at_1', 'leader_1', 'Leader @1'], ''),
+          getLeader(item, ['leader12', 'leader_at_12', 'leader_12', 'Leader @12'], ''),
+          getLeader(item, ['leader144', 'leader_at_144', 'leader_144', 'Leader @144'], ''),
         ];
       }
 
       if (activeTab === 2) {
         return [
-          item.person_name || item.name || "",
-          item.person_surname || item.surname || "",
-          item.person_email || item.email || "",
-          item.person_phone || item.phone || "",
-          item.decision_type || item.consolidation_type || "",
-          item.assigned_to || item.assignedTo || "",
-          item.status || "",
-          getLeader(item, ['leader1', 'leader_at_1', 'leader_1'], ''),
-          getLeader(item, ['leader12', 'leader_at_12', 'leader_12'], ''),
-          getLeader(item, ['leader144', 'leader_at_144', 'leader_144'], ''),
+          name.first || item.person_name || item.name || '',
+          name.last || item.person_surname || item.surname || '',
+          email,
+          phone,
+          item.decision_type || item.consolidation_type || item.decision_display_name || '',
+          item.assigned_to || item.assignedTo || '',
+          item.status || '',
+          getLeader(item, ['leader1', 'leader_at_1', 'leader_1', 'Leader @1'], ''),
+          getLeader(item, ['leader12', 'leader_at_12', 'leader_12', 'Leader @12'], ''),
+          getLeader(item, ['leader144', 'leader_at_144', 'leader_144', 'Leader @144'], ''),
         ];
       }
 
       return [
-        item.name || "",
-        item.surname || "",
-        item.email || item.person_email || "",
-        item.phone || item.person_phone || "",
-        getLeader(item, ['leader1', 'leader_at_1', 'leader_1'], ''),
-        getLeader(item, ['leader12', 'leader_at_12', 'leader_12'], ''),
-        getLeader(item, ['leader144', 'leader_at_144', 'leader_144'], ''),
+        name.first,
+        name.last,
+        email,
+        phone,
+        getLeader(item, ['leader1', 'leader_at_1', 'leader_1', 'Leader @1'], ''),
+        getLeader(item, ['leader12', 'leader_at_12', 'leader_12', 'Leader @12'], ''),
+        getLeader(item, ['leader144', 'leader_at_144', 'leader_144', 'Leader @144'], ''),
       ];
     });
 
