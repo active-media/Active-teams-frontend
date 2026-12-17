@@ -7,7 +7,9 @@ import { AuthContext } from "../contexts/AuthContext";
 import { useTaskUpdate } from "../contexts/TaskUpdateContext";
 import { getSpecialTaskLabel, mergeTaskResults } from "../utils/dailyTaskHelpers";
 import {
+  buildPersonIndex,
   findTaskPerson,
+  findTaskPersonInIndex,
   getTaskPeopleDirectory,
   resolveLeaderForTask,
 } from "../utils/taskAssignment";
@@ -1437,6 +1439,13 @@ export default function DailyTasks() {
     [allPeople],
   );
 
+  // Prebuilt lookup index so per-task resolution is O(1) instead of scanning
+  // ~17k people for every task row. Rebuilt only when the directory changes.
+  const personIndex = useMemo(
+    () => buildPersonIndex(taskDirectory),
+    [taskDirectory],
+  );
+
   // Resolve the correct assignee for a task using the People directory.
   // The contacted person's leader chain (leader12 → leader1 → leader144 → leader1728)
   // is the source of truth, not whatever the task's assigned_to field happens to say.
@@ -1444,8 +1453,8 @@ export default function DailyTasks() {
     (task) => {
       if (!task) return null;
 
-      // Find the contacted person in the People directory
-      const contactedPerson = findTaskPerson(taskDirectory, {
+      // Find the contacted person in the People directory (O(1) via index)
+      const contactedPerson = findTaskPersonInIndex(personIndex, {
         id: task.contacted_person_id || task.contactedPersonId || task.person_id,
         email: task.contacted_person?.email || task.contactedPersonEmail,
         name: task.contacted_person?.name || task.person_name || task.personName,
@@ -1454,10 +1463,10 @@ export default function DailyTasks() {
       if (!contactedPerson) return null;
 
       // Resolve who this person is actually under using the leader hierarchy
-      const leader = resolveLeaderForTask(contactedPerson, taskDirectory);
+      const leader = resolveLeaderForTask(contactedPerson, taskDirectory, personIndex);
       return leader ? { name: leader.name, email: leader.email, id: leader.id } : null;
     },
-    [taskDirectory],
+    [taskDirectory, personIndex],
   );
 
   const filterCounts = useMemo(
@@ -1747,10 +1756,12 @@ export default function DailyTasks() {
     try {
       const normalizedAssigneeName = assigneeName.toLowerCase().trim();
       const directory = getTaskPeopleDirectory(assigneePeople);
+      // Always provide name to findTaskPerson so it can disambiguate
+      // when multiple people share the same email
       const selectedAssignee = findTaskPerson(directory, {
         id: taskData.assignedId || editingTask?.assigned_to_user_id,
         email: taskData.assignedEmail,
-        name: taskData.assignedEmail ? "" : normalizedAssigneeName,
+        name: normalizedAssigneeName,
       });
 
       if (!selectedAssignee) {
@@ -2137,7 +2148,7 @@ export default function DailyTasks() {
                 // Use the People directory to resolve who the task should be under,
                 // not whatever the task's assigned_to field happens to say.
                 const resolvedAssignee = resolveTaskAssignee(task);
-                const assignee = resolvedAssignee || findTaskPerson(taskDirectory, {
+                const assignee = resolvedAssignee || findTaskPersonInIndex(personIndex, {
                   id: task.assigned_to_user_id,
                   email: task.assigned_to_email || task.assignedfor,
                   name: task.name === "Unknown" ? "" : task.name,
